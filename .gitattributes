@@ -1,0 +1,14 @@
+# Normalize text to LF in the repo; keep scripts LF on checkout too (bash and node shebangs
+# break with CRLF), and Windows batch files CRLF.
+* text=auto
+*.sh text eol=lf
+*.mjs text eol=lf
+*.js text eol=lf
+*.ts text eol=lf
+*.tsx text eol=lf
+plugin/clamux/bin/clamux-msg text eol=lf
+*.cmd text eol=crlf
+*.bat text eol=crlf
+*.png binary
+*.jpg binary
+*.jpeg binary

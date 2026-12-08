@@ -1,0 +1,273 @@
+/** Derived view-model: titles, statuses, attention, and the map tree. Pure functions of the store. */
+import type { HubSettings, Issue, IssueKey, Machine, PullRequest, Repo, SessionView, WorktreeInfo } from '@shared/types';
+import { baseName, dirName, relativeInside, shortPath } from '@shared/paths';
+import type { Store } from '../store';
+
+export function titleOf(s: SessionView): string {
+  return s.meta.label || s.agentName || s.aiTitle || s.firstPrompt || s.lastPrompt || s.peerName || 'Untitled session';
+}
+
+export function isHeadless(s: SessionView): boolean {
+  return !!s.entrypoint && /^sdk|headless|print/i.test(s.entrypoint);
+}
+
+export type Tone = 'working' | 'waiting' | 'done' | 'idle' | 'cold' | 'interrupted' | 'ended' | 'unknown';
+
+export type Attention = 'needs-you' | 'done' | 'cache' | 'interrupted' | 'forgotten';
+
+export const ATTENTION_ORDER: Attention[] = ['needs-you', 'done', 'cache', 'interrupted', 'forgotten'];
+
+export const ATTENTION_LABEL: Record<Attention, string> = {
+  'needs-you': 'Needs you',
+  done: 'Finished, not reviewed',
+  cache: 'Cache expiring',
+  interrupted: 'Interrupted',
+  forgotten: 'Idle and forgotten',
+};
+
+export function finishedAt(s: SessionView): number {
+  return s.turnEndedAt ?? s.lastAssistantAt ?? s.statusSince ?? s.lastActivityAt ?? 0;
+}
+
+export function cacheLeftMs(s: SessionView, now: number): number {
+  return (s.cacheExpiresAt ?? 0) - now;
+}
+
+export function attentionOf(s: SessionView, settings: HubSettings, now: number): Attention | null {
+  if (s.meta.hidden || s.machineOffline) return null;
+  if (s.presence === 'interrupted') return s.meta.dismissedAt && s.meta.dismissedAt >= (s.endedAt ?? 0) ? null : 'interrupted';
+  if (s.presence !== 'live') return null;
+  if (s.activity === 'waiting' || s.pendingNotice?.kind === 'error') return 'needs-you';
+  if (s.activity !== 'idle') return null;
+  const acked = (s.meta.ackAt ?? 0) >= finishedAt(s) - 1000;
+  const left = cacheLeftMs(s, now);
+  const warm = left > 0;
+  if (!acked && warm) return 'done';
+  if (warm && left < settings.cacheWarnMinutes * 60_000) return 'cache';
+  if (!warm && (!acked || now - finishedAt(s) > 24 * 3600_000)) return 'forgotten';
+  return null;
+}
+
+export interface StatusInfo {
+  tone: Tone;
+  label: string;
+}
+
+export function statusOf(s: SessionView, settings: HubSettings, now: number): StatusInfo {
+  if (s.machineOffline && s.presence === 'live') return { tone: 'unknown', label: 'Machine offline' };
+  if (s.presence === 'interrupted') return { tone: 'interrupted', label: 'Interrupted' };
+  if (s.presence === 'ended') return { tone: 'ended', label: 'Ended' };
+  switch (s.activity) {
+    case 'working':
+      return { tone: 'working', label: 'Working' };
+    case 'waiting':
+      return { tone: 'waiting', label: s.pendingNotice?.kind === 'question' ? 'Has a question' : 'Needs you' };
+    case 'idle': {
+      const a = attentionOf(s, settings, now);
+      if (a === 'done') return { tone: 'done', label: 'Done' };
+      if (cacheLeftMs(s, now) <= 0) return { tone: 'cold', label: 'Idle · cache cold' };
+      return { tone: 'idle', label: 'Idle' };
+    }
+    default:
+      return { tone: 'unknown', label: 'Running' };
+  }
+}
+
+export function visibleOnMap(s: SessionView, settings: HubSettings, now: number): boolean {
+  if (s.meta.hidden) return false;
+  if (settings.hideHeadless && isHeadless(s) && s.presence !== 'live') return false;
+  if (s.meta.pinned) return true;
+  if (s.presence === 'live') return true;
+  if (s.presence === 'interrupted') return !(s.meta.dismissedAt && s.meta.dismissedAt >= (s.endedAt ?? 0));
+  return now - (s.lastActivityAt ?? 0) < settings.recentHours * 3600_000;
+}
+
+// ───────────────────────────── issues ─────────────────────────────
+
+export function issueId(k: IssueKey): string {
+  return `${k.repoId}#${k.number}`;
+}
+
+export interface SessionIssue {
+  key: IssueKey;
+  issue?: Issue;
+  confirmed: boolean;
+  source?: string;
+}
+
+export function sessionIssue(s: SessionView, issues: Record<string, Issue>): SessionIssue | undefined {
+  if (s.meta.issue === null) return undefined;
+  if (s.meta.issue) return { key: s.meta.issue, issue: issues[issueId(s.meta.issue)], confirmed: true };
+  const best = s.suggestions.find((x) => x.confidence >= 0.5);
+  if (!best) return undefined;
+  return { key: best, issue: issues[issueId(best)], confirmed: false, source: best.source };
+}
+
+export function prForBranch(repoId: string | undefined, branch: string | undefined, prs: Record<string, PullRequest>): PullRequest | undefined {
+  if (!repoId || !branch) return undefined;
+  for (const pr of Object.values(prs)) if (pr.repoId === repoId && pr.headRefName === branch) return pr;
+  return undefined;
+}
+
+/** Issues worked on by live / recent sessions on more than one machine, or by several live sessions. */
+export function issueConflicts(st: Pick<Store, 'sessions' | 'issues' | 'settings' | 'now'>): Map<string, SessionView[]> {
+  const by = new Map<string, SessionView[]>();
+  for (const s of Object.values(st.sessions)) {
+    if (s.presence === 'ended' && st.now - (s.lastActivityAt ?? 0) > 12 * 3600_000) continue;
+    if (s.meta.hidden) continue;
+    const si = sessionIssue(s, st.issues);
+    if (!si || (!si.confirmed && si.source !== 'pr' && si.source !== 'branch')) continue;
+    const id = issueId(si.key);
+    by.set(id, [...(by.get(id) ?? []), s]);
+  }
+  const out = new Map<string, SessionView[]>();
+  for (const [id, list] of by) {
+    const machines = new Set(list.map((s) => s.machineId));
+    const live = list.filter((s) => s.presence === 'live');
+    if (machines.size > 1 || live.length > 1) out.set(id, list);
+  }
+  return out;
+}
+
+// ───────────────────────────── tree ─────────────────────────────
+
+export interface WtGroup {
+  wt: WorktreeInfo;
+  sessions: SessionView[];
+  past: SessionView[];
+  pr?: PullRequest;
+  activeAt: number;
+}
+
+export interface RepoGroup {
+  key: string;
+  repo: Repo;
+  machineId: string;
+  groups: WtGroup[];
+  hidden: WorktreeInfo[];
+  live: number;
+}
+
+export interface FolderGroup {
+  key: string;
+  cwd: string;
+  sessions: SessionView[];
+  past: SessionView[];
+}
+
+export interface Lane {
+  machine: Machine;
+  repos: RepoGroup[];
+  folders: FolderGroup[];
+  counts: { working: number; waiting: number; live: number; interrupted: number };
+}
+
+const presenceRank = { live: 0, interrupted: 1, ended: 2 } as const;
+
+function sortSessions(list: SessionView[]): SessionView[] {
+  return list.sort(
+    (a, b) =>
+      presenceRank[a.presence] - presenceRank[b.presence] ||
+      (a.presence === 'live' ? (a.startedAt ?? 0) - (b.startedAt ?? 0) : (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0)),
+  );
+}
+
+export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 'sessions' | 'prs' | 'settings' | 'now' | 'expandedRepos' | 'hub'>): Lane[] {
+  const { settings, now } = st;
+  const lanes: Lane[] = [];
+  const machines = Object.values(st.machines).sort(
+    (a, b) => Number(b.isHub) - Number(a.isHub) || Number(b.online) - Number(a.online) || a.label.localeCompare(b.label),
+  );
+  const allSessions = Object.values(st.sessions);
+  for (const machine of machines) {
+    const mine = allSessions.filter((s) => s.machineId === machine.id);
+    const counts = { working: 0, waiting: 0, live: 0, interrupted: 0 };
+    for (const s of mine) {
+      if (s.machineOffline) continue;
+      if (s.presence === 'live') {
+        counts.live++;
+        if (s.activity === 'working') counts.working++;
+        if (s.activity === 'waiting') counts.waiting++;
+      } else if (s.presence === 'interrupted' && visibleOnMap(s, settings, now)) counts.interrupted++;
+    }
+    const byWt = new Map<string, { visible: SessionView[]; past: SessionView[] }>();
+    const byFolder = new Map<string, { visible: SessionView[]; past: SessionView[] }>();
+    for (const s of mine) {
+      if (s.meta.hidden) continue;
+      const vis = visibleOnMap(s, settings, now);
+      if (!vis && (isHeadless(s) && settings.hideHeadless)) continue;
+      const bucketMap = s.worktreeId && st.worktrees[s.worktreeId] ? byWt : byFolder;
+      const k = s.worktreeId && st.worktrees[s.worktreeId] ? s.worktreeId : s.cwd.toLowerCase();
+      let b = bucketMap.get(k);
+      if (!b) bucketMap.set(k, (b = { visible: [], past: [] }));
+      (vis ? b.visible : b.past).push(s);
+    }
+    const repoMap = new Map<string, RepoGroup>();
+    for (const [wtId, b] of byWt) {
+      const wt = st.worktrees[wtId]!;
+      const repo = st.repos[wt.repoId];
+      if (!repo) continue;
+      const key = `${machine.id}|${repo.id}`;
+      let rg = repoMap.get(key);
+      if (!rg) repoMap.set(key, (rg = { key, repo, machineId: machine.id, groups: [], hidden: [], live: 0 }));
+      const expanded = !!st.expandedRepos[key];
+      if (!b.visible.length && !expanded) continue;
+      sortSessions(b.visible);
+      sortSessions(b.past);
+      rg.live += b.visible.filter((s) => s.presence === 'live').length;
+      rg.groups.push({
+        wt,
+        sessions: b.visible,
+        past: b.past,
+        pr: prForBranch(repo.id, wt.branch, st.prs),
+        activeAt: Math.max(0, ...b.visible.map((s) => s.lastActivityAt ?? 0)),
+      });
+    }
+    // worktrees without visible sessions: listed when the repo is expanded
+    for (const wt of Object.values(st.worktrees)) {
+      if (wt.machineId !== machine.id || !wt.exists) continue;
+      const key = `${machine.id}|${wt.repoId}`;
+      const rg = repoMap.get(key);
+      if (!rg) continue;
+      if (rg.groups.some((g) => g.wt.id === wt.id)) continue;
+      if (st.expandedRepos[key]) {
+        rg.groups.push({ wt, sessions: [], past: byWt.get(wt.id)?.past ?? [], pr: prForBranch(wt.repoId, wt.branch, st.prs), activeAt: 0 });
+      } else rg.hidden.push(wt);
+    }
+    const repos = [...repoMap.values()].filter((r) => r.groups.length);
+    for (const r of repos) {
+      r.groups.sort((a, b) => Number(b.wt.isMain) - Number(a.wt.isMain) || Number(b.wt.exists) - Number(a.wt.exists) || a.wt.path.localeCompare(b.wt.path));
+    }
+    repos.sort((a, b) => Number(b.live > 0) - Number(a.live > 0) || a.repo.name.localeCompare(b.repo.name));
+    const folders: FolderGroup[] = [];
+    for (const [k, b] of byFolder) {
+      if (!b.visible.length) continue;
+      folders.push({ key: `${machine.id}|${k}`, cwd: b.visible[0]!.cwd, sessions: sortSessions(b.visible), past: sortSessions(b.past) });
+    }
+    folders.sort((a, b) => a.cwd.localeCompare(b.cwd));
+    lanes.push({ machine, repos, folders, counts });
+  }
+  return lanes;
+}
+
+export function worktreeLabel(wt: WorktreeInfo, repo?: Repo, home?: string): string {
+  if (wt.isMain) return 'main checkout';
+  const main = repo?.checkouts.find((c) => c.machineId === wt.machineId)?.mainPath;
+  if (main) {
+    const rel = relativeInside(main, wt.path);
+    if (rel) return rel;
+    // a sibling of the main checkout: C:\dev\app-worktree\42 → app-worktree/42
+    const nextTo = relativeInside(dirName(main), wt.path);
+    if (nextTo) return nextTo;
+  }
+  return shortPath(wt.path, home, 2);
+}
+
+export function folderName(p: string): string {
+  return baseName(p);
+}
+
+export function repoFullName(repo: Repo | undefined): string {
+  if (!repo) return '';
+  return repo.github ? `${repo.github.owner}/${repo.github.name}` : repo.name;
+}

@@ -1,0 +1,12 @@
+{
+  "name": "clamux",
+  "owner": { "name": "clamux" },
+  "description": "clamux: a command center for all your Claude Code sessions",
+  "plugins": [
+    {
+      "name": "clamux",
+      "source": "./clamux",
+      "description": "Reports session activity to the clamux dashboard and lets sessions message each other (across machines) through it."
+    }
+  ]
+}

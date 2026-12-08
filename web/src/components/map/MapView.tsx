@@ -1,0 +1,665 @@
+import { memo, useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import {
+  AlertTriangle,
+  Bot,
+  ChevronDown,
+  ChevronRight,
+  CircleDot,
+  Code2,
+  ExternalLink,
+  Folder,
+  FolderGit2,
+  FolderOpen,
+  GitBranch,
+  GitPullRequest,
+  House,
+  Link2,
+  Loader2,
+  Plus,
+  Radio,
+  RotateCcw,
+  Send,
+  SquareTerminal,
+} from 'lucide-react';
+import type { SessionView } from '@shared/types';
+import { baseName, shortPath } from '@shared/paths';
+import { api } from '../../api';
+import { ago, plural, tokens } from '../../lib/format';
+import {
+  buildLanes,
+  issueConflicts,
+  issueId,
+  sessionIssue,
+  statusOf,
+  titleOf,
+  visibleOnMap,
+  worktreeLabel,
+  type FolderGroup,
+  type Lane,
+  type RepoGroup,
+  type WtGroup,
+} from '../../lib/model';
+import { ui, useStore } from '../../store';
+import { CacheRing, GitHubMark, MachineIcon, ProgressBar, StatusDot, TimeAgo } from '../ui';
+import { ConnectorLayer, RegistryProvider, useCreateRegistry, useRegistry, type EdgeSpec } from './connectors';
+
+function stop(fn: () => void) {
+  return (e: MouseEvent) => {
+    e.stopPropagation();
+    fn();
+  };
+}
+
+function Act({ title, onClick, children }: { title: string; onClick: () => void; children: ReactNode }) {
+  return (
+    <button className="icon-btn small" title={title} onClick={stop(onClick)}>
+      {children}
+    </button>
+  );
+}
+
+// ───────────────────────────── session card ─────────────────────────────
+
+function Activity({ s }: { s: SessionView }) {
+  const settings = useStore((st) => st.settings);
+  const now = useStore((st) => st.now);
+  if (s.presence === 'interrupted') {
+    return (
+      <div className="s-activity">
+        <AlertTriangle size={13} color="var(--c-interrupted)" />
+        <span className="txt">Stopped unexpectedly{s.endedAt ? ` · ${ago(s.endedAt, now)} ago` : ''}. Resume picks up where it left off.</span>
+      </div>
+    );
+  }
+  if (s.presence === 'live' && s.activity === 'waiting') {
+    return (
+      <div className="s-activity waiting" title={s.pendingNotice?.message}>
+        <AlertTriangle size={13} />
+        <span className="txt">{s.pendingNotice?.message ?? 'Waiting for your answer or approval'}</span>
+      </div>
+    );
+  }
+  if (s.machineOffline) {
+    return (
+      <div className="s-activity">
+        <span className="txt" style={{ color: 'var(--text-3)' }}>
+          Last known state; the machine is offline.
+        </span>
+      </div>
+    );
+  }
+  if (s.presence === 'live' && s.activity === 'working') {
+    const inProgress = s.todos?.find((t) => t.status === 'in_progress');
+    return (
+      <div className="s-activity" title={s.lastTool ? `${s.lastTool.name}: ${s.lastTool.summary}` : undefined}>
+        <Loader2 size={13} className="spin" color="var(--c-working)" />
+        {inProgress ? (
+          <span className="txt">{inProgress.activeForm ?? inProgress.content}</span>
+        ) : s.lastTool ? (
+          <>
+            <span className="tool">{s.lastTool.name.replace(/^mcp__/, '')}</span>
+            <span className="txt">{s.lastTool.summary}</span>
+          </>
+        ) : (
+          <span className="txt">Thinking…</span>
+        )}
+      </div>
+    );
+  }
+  const text = s.lastAssistantText ?? s.lastPrompt;
+  if (!text) return null;
+  const tone = statusOf(s, settings, now).tone;
+  return (
+    <div className="s-activity" title={text}>
+      <span className="txt" style={{ color: tone === 'ended' ? 'var(--text-3)' : undefined }}>
+        {text.replace(/\s+/g, ' ').replace(/[#*`]/g, '')}
+      </span>
+    </div>
+  );
+}
+
+const SessionCard = memo(function SessionCard({ s }: { s: SessionView }) {
+  const reg = useRegistry();
+  const settings = useStore((st) => st.settings);
+  const now = useStore((st) => st.now);
+  const selected = useStore((st) => st.selected === s.key);
+  const issues = useStore((st) => st.issues);
+  const linkCount = useStore((st) => Object.values(st.links).filter((l) => l.a === s.key || l.b === s.key).length);
+  const status = statusOf(s, settings, now);
+  const title = titleOf(s);
+  const si = sessionIssue(s, issues);
+  const todos = s.todos ?? [];
+  const done = todos.filter((t) => t.status === 'completed').length;
+  return (
+    <div
+      ref={reg.ref(`s:${s.key}`)}
+      className={`node session${selected ? ' selected' : ''}`}
+      data-tone={status.tone}
+      tabIndex={0}
+      onClick={() => ui.select(s.key)}
+      onKeyDown={(e) => e.key === 'Enter' && ui.select(s.key)}
+      onMouseEnter={() => ui.hover(`s:${s.key}`)}
+      onMouseLeave={() => ui.hover(undefined)}
+    >
+      <div className="s-top">
+        <StatusDot tone={status.tone} title={status.label} />
+        <div className="s-title" title={title}>
+          {title}
+        </div>
+        <div className="s-when">
+          <TimeAgo ts={s.lastActivityAt} />
+        </div>
+      </div>
+      <div className="s-meta">
+        {s.subpath ? (
+          <span className="chip mono" title={`Folder inside the worktree: ${s.subpath}`}>
+            <Folder size={11} />
+            {s.subpath.length > 34 ? '…' + s.subpath.slice(-33) : s.subpath}
+          </span>
+        ) : null}
+        {si && (
+          <span className={`chip issue${si.confirmed ? '' : ' suggested'}${si.issue?.state === 'CLOSED' ? ' closed' : ''}`} title={si.issue ? `#${si.key.number} ${si.issue.title}${si.confirmed ? '' : ` (guessed from the ${si.source})`}` : `#${si.key.number}`}>
+            <CircleDot size={11} />#{si.key.number}
+          </span>
+        )}
+        {linkCount > 0 && (
+          <span className="chip link" title="Connected sessions">
+            <Link2 size={11} />
+            {linkCount}
+          </span>
+        )}
+        {s.remote?.url && s.presence === 'live' && (
+          <span className="chip" title="Remote Control is on: also reachable from claude.ai and the app">
+            <Radio size={11} />
+            RC
+          </span>
+        )}
+        {s.subagentsActive ? (
+          <span className="chip accent" title="Subagents working right now">
+            <Bot size={11} />
+            {s.subagentsActive}
+          </span>
+        ) : null}
+      </div>
+      <Activity s={s} />
+      {(s.presence === 'live' || todos.length > 0) && (
+        <div className="s-foot">
+          {s.presence === 'live' && s.activity !== 'working' && <CacheRing s={s} />}
+          {todos.length > 0 && (
+            <>
+              <ProgressBar value={done} max={todos.length} />
+              <span>
+                {done}/{todos.length}
+              </span>
+            </>
+          )}
+          <span className="spacer" />
+          {s.peerName && s.presence === 'live' && (
+            <span className="mono" style={{ fontSize: 11 }} title="Name other Claude sessions use to reach this one (SendMessage)">
+              @{s.peerName}
+            </span>
+          )}
+          {s.contextTokens ? <span title="Tokens in the context window">{tokens(s.contextTokens)} ctx</span> : null}
+        </div>
+      )}
+      {s.presence === 'interrupted' && (
+        <div className="s-resume">
+          <button className="btn small violet" onClick={stop(() => void api.resume(s.key))}>
+            <RotateCcw size={13} /> Resume
+          </button>
+          <button className="btn small ghost" onClick={stop(() => void api.forget(s.key))}>
+            Dismiss
+          </button>
+        </div>
+      )}
+      <div className="hover-acts">
+        <Act title="Open a terminal in this session's folder" onClick={() => void api.terminal(s.key)}>
+          <SquareTerminal size={14} />
+        </Act>
+        {s.presence !== 'live' && (
+          <Act title="Resume this conversation in a new terminal" onClick={() => void api.resume(s.key)}>
+            <RotateCcw size={14} />
+          </Act>
+        )}
+        <Act title="Send a message to this session" onClick={() => ui.open({ kind: 'message', to: s.key })}>
+          <Send size={14} />
+        </Act>
+        <Act title="Connect with another session" onClick={() => ui.open({ kind: 'connect', from: s.key })}>
+          <Link2 size={14} />
+        </Act>
+      </div>
+    </div>
+  );
+});
+
+function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
+  const open = useStore((st) => !!st.expandedPast[id]);
+  const now = useStore((st) => st.now);
+  if (!past.length) return null;
+  return (
+    <>
+      <button className="past-toggle" onClick={() => ui.togglePast(id)}>
+        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+        {plural(past.length, 'earlier session')}
+      </button>
+      {open &&
+        past.slice(0, 12).map((s) => (
+          <div key={s.key} className="past-row" onClick={() => ui.select(s.key)} title={titleOf(s)}>
+            <StatusDot tone="ended" />
+            <span className="ellipsis">{titleOf(s)}</span>
+            <span className="muted">{ago(s.lastActivityAt, now)}</span>
+            <button className="icon-btn small" title="Resume in a new terminal" onClick={stop(() => void api.resume(s.key))}>
+              <RotateCcw size={13} />
+            </button>
+          </div>
+        ))}
+      {open && past.length > 12 && (
+        <button className="past-toggle" onClick={() => ui.setView('sessions')}>
+          All {past.length} in Sessions →
+        </button>
+      )}
+    </>
+  );
+}
+
+// ───────────────────────────── worktree / repo ─────────────────────────────
+
+function WorktreeNode({ g, rg }: { g: WtGroup; rg: RepoGroup }) {
+  const reg = useRegistry();
+  const home = useStore((st) => st.machines[g.wt.machineId]?.homeDir);
+  const canEdit = useStore((st) => !!st.machines[g.wt.machineId]?.capabilities.editor);
+  const issues = useStore((st) => st.issues);
+  const others = useStore(
+    useShallow((st) =>
+      Object.values(st.worktrees)
+        .filter((w) => w.repoId === g.wt.repoId && w.branch && w.branch === g.wt.branch && w.machineId !== g.wt.machineId && w.exists)
+        .map((w) => st.machines[w.machineId]?.label ?? '?'),
+    ),
+  );
+  const wt = g.wt;
+  const st = wt.status;
+  const issueSet = new Map<number, ReturnType<typeof sessionIssue>>();
+  for (const s of g.sessions) {
+    const si = sessionIssue(s, issues);
+    if (si?.confirmed) issueSet.set(si.key.number, si);
+  }
+  const branch = wt.branch ?? (wt.detached ? `detached @ ${wt.head ?? ''}` : baseName(wt.path));
+  return (
+    <div ref={reg.ref(`wt:${wt.id}`)} className={`node wt-node${wt.isMain ? ' is-main' : ''}${!wt.exists ? ' gone' : ''}${!g.sessions.length ? ' empty-wt' : ''}`} onMouseEnter={() => ui.hover(`wt:${wt.id}`)} onMouseLeave={() => ui.hover(undefined)}>
+      <div className="branch" title={branch}>
+        <GitBranch size={14} />
+        <span>{branch}</span>
+      </div>
+      <div className="where" title={wt.path}>
+        {wt.isMain ? <House size={12} /> : <FolderGit2 size={12} />}
+        <span>{worktreeLabel(wt, rg.repo, home)}</span>
+      </div>
+      <div className="chips">
+        {!wt.exists && <span className="chip danger">folder removed</span>}
+        {st && st.changed > 0 && (
+          <span className="chip warn" title="Changed tracked files">
+            ● {st.changed} changed
+          </span>
+        )}
+        {st && st.untracked > 0 && <span className="chip" title="Untracked files">+{st.untracked} new</span>}
+        {st && st.ahead > 0 && <span className="chip" title={`Ahead of ${st.upstream ?? 'upstream'}`}>↑{st.ahead}</span>}
+        {st && st.behind > 0 && <span className="chip" title={`Behind ${st.upstream ?? 'upstream'}`}>↓{st.behind}</span>}
+        {g.pr && (
+          <a className={`chip pr${g.pr.isDraft ? ' draft' : ''}`} href={g.pr.url} target="_blank" rel="noreferrer" title={g.pr.title} onClick={(e) => e.stopPropagation()}>
+            <GitPullRequest size={11} />#{g.pr.number}
+            {g.pr.isDraft ? ' draft' : g.pr.reviewDecision === 'APPROVED' ? ' ✓' : ''}
+          </a>
+        )}
+        {[...issueSet.values()].map((si) => (
+          <span key={si!.key.number} className="chip issue" title={si!.issue?.title}>
+            <CircleDot size={11} />#{si!.key.number}
+          </span>
+        ))}
+        {others.length > 0 && (
+          <span className="chip outline" title={`The same branch is checked out on ${others.join(', ')}`}>
+            also on {others.join(', ')}
+          </span>
+        )}
+      </div>
+      {wt.exists && (
+        <div className="hover-acts">
+          <Act title="Open a terminal here" onClick={() => void api.wtTerminal(wt.id)}>
+            <SquareTerminal size={14} />
+          </Act>
+          <Act title="Start a new Claude session here" onClick={() => ui.open({ kind: 'new-session', preset: { machineId: wt.machineId, repoId: wt.repoId, worktreeId: wt.id } })}>
+            <Plus size={14} />
+          </Act>
+          <Act title="Open folder" onClick={() => void api.folder(wt.machineId, wt.path)}>
+            <FolderOpen size={14} />
+          </Act>
+          {canEdit && (
+            <Act title="Open in editor" onClick={() => void api.editor(wt.machineId, wt.path)}>
+              <Code2 size={14} />
+            </Act>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function RepoNode({ rg }: { rg: RepoGroup }) {
+  const reg = useRegistry();
+  const expanded = useStore((st) => !!st.expandedRepos[rg.key]);
+  const counts = useStore(
+    useShallow((st) => ({
+      issues: Object.values(st.issues).filter((i) => i.repoId === rg.repo.id && i.state === 'OPEN').length,
+      prs: Object.values(st.prs).filter((p) => p.repoId === rg.repo.id).length,
+      home: st.machines[rg.machineId]?.homeDir,
+      loaded: st.github.available && !!st.github.fetched?.includes(rg.repo.id),
+    })),
+  );
+  const repo = rg.repo;
+  const checkout = repo.checkouts.find((c) => c.machineId === rg.machineId);
+  const ghUrl = repo.github ? `https://${repo.github.host}/${repo.github.owner}/${repo.github.name}` : undefined;
+  const extra = rg.hidden.length;
+  return (
+    <div ref={reg.ref(`repo:${rg.key}`)} className="node repo-node" onMouseEnter={() => ui.hover(`repo:${rg.key}`)} onMouseLeave={() => ui.hover(undefined)}>
+      <div className="name" title={repo.id}>
+        {repo.github ? <GitHubMark size={16} /> : <FolderGit2 size={16} />}
+        <span>{repo.github?.name ?? repo.name}</span>
+      </div>
+      <div className="owner" title={checkout?.mainPath}>
+        {repo.github ? repo.github.owner : shortPath(checkout?.mainPath, counts.home, 2)}
+      </div>
+      {repo.github && counts.loaded && (
+        <div className="chips">
+          <button className="chip issue button" title="Open issues" onClick={() => ui.setView('issues')}>
+            <CircleDot size={11} />
+            {counts.issues}
+          </button>
+          <button className="chip pr button" title="Open pull requests" onClick={() => ui.setView('issues')}>
+            <GitPullRequest size={11} />
+            {counts.prs}
+          </button>
+        </div>
+      )}
+      {(extra > 0 || expanded) && (
+        <button className="btn ghost small more" onClick={() => ui.toggleRepo(rg.key)}>
+          {expanded ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
+          {expanded ? 'Only worktrees with sessions' : `${plural(extra, 'more worktree')}`}
+        </button>
+      )}
+      <div className="hover-acts">
+        <Act title="Start a new Claude session in this repo" onClick={() => ui.open({ kind: 'new-session', preset: { machineId: rg.machineId, repoId: repo.id } })}>
+          <Plus size={14} />
+        </Act>
+        {checkout && (
+          <Act title="Open folder" onClick={() => void api.folder(rg.machineId, checkout.mainPath)}>
+            <FolderOpen size={14} />
+          </Act>
+        )}
+        {ghUrl && (
+          <Act title="Open on GitHub" onClick={() => window.open(ghUrl, '_blank', 'noreferrer')}>
+            <ExternalLink size={14} />
+          </Act>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function RepoBlock({ rg }: { rg: RepoGroup }) {
+  return (
+    <div className="repo-block">
+      <div>
+        <RepoNode rg={rg} />
+      </div>
+      <div className="wt-list">
+        {rg.groups.map((g) => (
+          <div className="wt-row" key={g.wt.id}>
+            <WorktreeNode g={g} rg={rg} />
+            <div className="sessions">
+              {g.sessions.map((s) => (
+                <SessionCard key={s.key} s={s} />
+              ))}
+              {!g.sessions.length && g.wt.exists && (
+                <div className="no-sessions">
+                  No recent sessions
+                  <span className="spacer" />
+                  <button className="btn small ghost" onClick={() => ui.open({ kind: 'new-session', preset: { machineId: g.wt.machineId, repoId: g.wt.repoId, worktreeId: g.wt.id } })}>
+                    <Plus size={13} /> Start one
+                  </button>
+                </div>
+              )}
+              <PastSessions id={g.wt.id} past={g.past} />
+            </div>
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function FolderBlock({ f, machineId }: { f: FolderGroup; machineId: string }) {
+  const reg = useRegistry();
+  const home = useStore((st) => st.machines[machineId]?.homeDir);
+  return (
+    <div className="repo-block folders-block">
+      <div>
+        <div ref={reg.ref(`folder:${f.key}`)} className="node repo-node folder-node">
+          <div className="name" title={f.cwd}>
+            <Folder size={16} />
+            <span>{baseName(f.cwd) || f.cwd}</span>
+          </div>
+          <div className="owner" title={f.cwd}>
+            {shortPath(f.cwd, home, 3)}
+          </div>
+          <div className="chips">
+            <span className="chip outline">not a git repo</span>
+          </div>
+        </div>
+      </div>
+      <div className="sessions">
+        {f.sessions.map((s) => (
+          <SessionCard key={s.key} s={s} />
+        ))}
+        <PastSessions id={f.key} past={f.past} />
+      </div>
+    </div>
+  );
+}
+
+function MachineLane({ lane }: { lane: Lane }) {
+  const m = lane.machine;
+  const now = useStore((st) => st.now);
+  const recentHours = useStore((st) => st.settings.recentHours);
+  const empty = !lane.repos.length && !lane.folders.length;
+  return (
+    <section className={`lane${m.online ? '' : ' offline'}`} style={{ ['--hue' as string]: m.hue }}>
+      <div className="lane-head">
+        <div className="lane-badge" title={`${m.hostname} · ${m.platform} · clamux ${m.agentVersion}`}>
+          <MachineIcon platform={m.platform} />
+          {m.label}
+          {m.isHub && <small>this PC</small>}
+          {!m.online && <small>offline · seen {ago(m.lastSeen, now)} ago</small>}
+        </div>
+        {lane.counts.working > 0 && (
+          <span className="chip" style={{ color: 'var(--c-working)' }}>
+            <StatusDot tone="working" /> {lane.counts.working} working
+          </span>
+        )}
+        {lane.counts.waiting > 0 && (
+          <span className="chip danger">
+            <StatusDot tone="waiting" /> {lane.counts.waiting} need you
+          </span>
+        )}
+        {lane.counts.interrupted > 0 && <span className="chip" style={{ color: 'var(--c-interrupted)' }}>{lane.counts.interrupted} interrupted</span>}
+        <span className="chip outline">{plural(lane.counts.live, 'live session')}</span>
+        {m.online && (
+          <button className="btn small ghost" onClick={() => ui.open({ kind: 'new-session', preset: { machineId: m.id } })}>
+            <Plus size={13} /> New session
+          </button>
+        )}
+      </div>
+      <div className="lane-body">
+        {lane.repos.map((rg) => (
+          <RepoBlock key={rg.key} rg={rg} />
+        ))}
+        {lane.folders.map((f) => (
+          <FolderBlock key={f.key} f={f} machineId={m.id} />
+        ))}
+        {empty && <div className="lane-empty">No Claude sessions on {m.label} in the last {recentHours} hours.</div>}
+      </div>
+    </section>
+  );
+}
+
+// ───────────────────────────── edges ─────────────────────────────
+
+function useEdges(lanes: Lane[]): EdgeSpec[] {
+  const { links, sessions, issues, settings, now, worktrees } = useStore(
+    useShallow((st) => ({ links: st.links, sessions: st.sessions, issues: st.issues, settings: st.settings, now: st.now, worktrees: st.worktrees })),
+  );
+  return useMemo(() => {
+    const edges: EdgeSpec[] = [];
+    const shown = new Set<string>();
+    for (const lane of lanes) {
+      for (const rg of lane.repos) {
+        for (const g of rg.groups) {
+          const tones = g.sessions.map((s) => statusOf(s, settings, now).tone);
+          const groupTone = tones.includes('waiting') ? 'waiting' : tones.includes('working') ? 'working' : tones.length ? tones[0] : 'ended';
+          edges.push({ id: `rw:${g.wt.id}`, from: `repo:${rg.key}`, to: `wt:${g.wt.id}`, kind: 'tree', tone: groupTone, touches: [`wt:${g.wt.id}`, ...g.sessions.map((s) => `s:${s.key}`), `repo:${rg.key}`] });
+          for (const s of g.sessions) {
+            shown.add(s.key);
+            edges.push({ id: `ws:${s.key}`, from: `wt:${g.wt.id}`, to: `s:${s.key}`, kind: 'tree', tone: statusOf(s, settings, now).tone, touches: [`s:${s.key}`, `wt:${g.wt.id}`, `repo:${rg.key}`] });
+          }
+        }
+      }
+      for (const f of lane.folders) {
+        for (const s of f.sessions) {
+          shown.add(s.key);
+          edges.push({ id: `fs:${s.key}`, from: `folder:${f.key}`, to: `s:${s.key}`, kind: 'tree', tone: statusOf(s, settings, now).tone, touches: [`s:${s.key}`, `folder:${f.key}`] });
+        }
+      }
+    }
+    // session ↔ session: user links and clamux message traffic
+    const pairs = new Set<string>();
+    for (const l of Object.values(links)) {
+      if (!shown.has(l.a) || !shown.has(l.b)) continue;
+      pairs.add([l.a, l.b].sort().join('~'));
+      edges.push({ id: `l:${l.id}`, from: `s:${l.a}`, to: `s:${l.b}`, kind: 'link', label: l.messageCount ? `✉ ${l.messageCount}` : 'linked', touches: [`s:${l.a}`, `s:${l.b}`] });
+    }
+    // Claude's own SendMessage traffic, matched by peer name
+    const byPeer = new Map<string, SessionView>();
+    for (const s of Object.values(sessions)) if (s.peerName && shown.has(s.key)) byPeer.set(s.peerName.toLowerCase(), s);
+    for (const s of Object.values(sessions)) {
+      if (!shown.has(s.key)) continue;
+      const counts = new Map<string, number>();
+      for (const m of s.sentMessages ?? []) {
+        const t = byPeer.get(m.to.toLowerCase());
+        if (t && t.key !== s.key) counts.set(t.key, (counts.get(t.key) ?? 0) + 1);
+      }
+      for (const [tk, n] of counts) {
+        const pk = [s.key, tk].sort().join('~');
+        if (pairs.has(pk)) continue;
+        pairs.add(pk);
+        edges.push({ id: `sm:${pk}`, from: `s:${s.key}`, to: `s:${tk}`, kind: 'link', label: `✉ ${n}`, touches: [`s:${s.key}`, `s:${tk}`] });
+      }
+    }
+    // same branch checked out on two machines
+    const wtShown = new Set<string>();
+    for (const lane of lanes) for (const rg of lane.repos) for (const g of rg.groups) wtShown.add(g.wt.id);
+    const byBranch = new Map<string, string[]>();
+    for (const id of wtShown) {
+      const w = worktrees[id];
+      if (!w?.branch || w.isMain) continue;
+      const k = `${w.repoId}|${w.branch}`;
+      byBranch.set(k, [...(byBranch.get(k) ?? []), id]);
+    }
+    for (const ids of byBranch.values()) {
+      for (let i = 1; i < ids.length; i++) {
+        if (worktrees[ids[0]!]?.machineId === worktrees[ids[i]!]?.machineId) continue;
+        edges.push({ id: `br:${ids[0]}~${ids[i]}`, from: `wt:${ids[0]}`, to: `wt:${ids[i]}`, kind: 'branch', label: 'same branch', touches: [`wt:${ids[0]}`, `wt:${ids[i]}`] });
+      }
+    }
+    // the same issue worked on in two places
+    for (const [id, list] of issueConflicts({ sessions, issues, settings, now })) {
+      const vis = list.filter((s) => shown.has(s.key) && visibleOnMap(s, settings, now));
+      for (let i = 1; i < vis.length; i++) {
+        const num = id.split('#').pop();
+        edges.push({ id: `cf:${id}:${i}`, from: `s:${vis[0]!.key}`, to: `s:${vis[i]!.key}`, kind: 'conflict', label: `⚠ #${num} twice`, touches: [`s:${vis[0]!.key}`, `s:${vis[i]!.key}`] });
+      }
+    }
+    return edges;
+  }, [lanes, links, sessions, issues, settings, now, worktrees]);
+}
+
+// ───────────────────────────── view ─────────────────────────────
+
+export function MapView() {
+  const registry = useCreateRegistry();
+  const canvasRef = useRef<HTMLDivElement>(null);
+  const st = useStore(
+    useShallow((s) => ({
+      machines: s.machines,
+      repos: s.repos,
+      worktrees: s.worktrees,
+      sessions: s.sessions,
+      prs: s.prs,
+      settings: s.settings,
+      now: s.now,
+      expandedRepos: s.expandedRepos,
+      hub: s.hub,
+    })),
+  );
+  const hovered = useStore((s) => s.hovered);
+  const lanes = useMemo(() => buildLanes(st), [st]);
+  const edges = useEdges(lanes);
+  const conflicts = edges.filter((e) => e.kind === 'conflict').length;
+  return (
+    <div className="map-scroll">
+      <div className="map" ref={canvasRef}>
+        <div className="map-toolbar">
+          <h1>Map</h1>
+          <div className="legend">
+            <span>
+              <StatusDot tone="working" /> working
+            </span>
+            <span>
+              <StatusDot tone="waiting" /> needs you
+            </span>
+            <span>
+              <StatusDot tone="done" /> done
+            </span>
+            <span>
+              <StatusDot tone="idle" /> idle
+            </span>
+            <span>
+              <StatusDot tone="interrupted" /> interrupted
+            </span>
+            <span>
+              <StatusDot tone="ended" /> ended
+            </span>
+          </div>
+          <span className="spacer" />
+          {conflicts > 0 && (
+            <span className="chip danger" title="The same issue is being worked on in more than one place">
+              <AlertTriangle size={12} /> {plural(conflicts, 'issue conflict')}
+            </span>
+          )}
+        </div>
+        <RegistryProvider value={registry}>
+          {lanes.map((lane) => (
+            <MachineLane key={lane.machine.id} lane={lane} />
+          ))}
+          {!lanes.length && (
+            <div className="empty">
+              <h3>Waiting for the first machine…</h3>
+              <div>The local agent is still scanning ~/.claude.</div>
+            </div>
+          )}
+          <ConnectorLayer canvasRef={canvasRef} edges={edges} hovered={hovered} />
+        </RegistryProvider>
+      </div>
+    </div>
+  );
+}
+
+export { issueId };

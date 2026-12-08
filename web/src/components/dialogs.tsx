@@ -1,0 +1,598 @@
+import { useEffect, useMemo, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
+import { AlertTriangle, CircleDot, Link2, MonitorUp, Play, Send, Settings } from 'lucide-react';
+import type { SessionView, WorktreeInfo } from '@shared/types';
+import { DEFAULT_BRANCH_TEMPLATE, expandTemplate, slugify } from '@shared/issues';
+import { baseName, dirName, joinPath, pathSep } from '@shared/paths';
+import { api, type StartParams } from '../api';
+import { askNotificationPermission } from '../lib/notify';
+import { ago, copyText, hueColor } from '../lib/format';
+import { repoFullName, statusOf, titleOf, worktreeLabel } from '../lib/model';
+import { toast, ui, useStore, type Dialog, type NewSessionPreset } from '../store';
+import { Code, Field, Modal, StatusDot, Toggle } from './ui';
+
+// ───────────────────────────── new session ─────────────────────────────
+
+function inferPathTemplate(wts: WorktreeInfo[], mainPath: string | undefined): string {
+  const parents = new Map<string, number>();
+  for (const w of wts) {
+    if (w.isMain || /[\\/]\.claude[\\/]worktrees[\\/]/.test(w.path)) continue;
+    const p = dirName(w.path);
+    parents.set(p, (parents.get(p) ?? 0) + 1);
+  }
+  const best = [...parents.entries()].sort((a, b) => b[1] - a[1])[0];
+  if (best) return joinPath(best[0], '{name}');
+  if (!mainPath) return '';
+  return joinPath(dirName(mainPath), `${baseName(mainPath)}-worktrees`, '{name}');
+}
+
+export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
+  const st = useStore(useShallow((s) => ({ machines: s.machines, repos: s.repos, worktrees: s.worktrees, sessions: s.sessions, issues: s.issues, settings: s.settings, hub: s.hub })));
+  const online = Object.values(st.machines).filter((m) => m.online);
+  const presetWt = preset?.worktreeId ? st.worktrees[preset.worktreeId] : undefined;
+  const initialMachine =
+    preset?.machineId ??
+    presetWt?.machineId ??
+    (preset?.repoId ? st.repos[preset.repoId]?.checkouts.find((c) => c.machineId === st.hub?.machineId)?.machineId ?? st.repos[preset.repoId]?.checkouts[0]?.machineId : undefined) ??
+    st.hub?.machineId ??
+    online[0]?.id ??
+    '';
+  const [machineId, setMachineId] = useState(initialMachine);
+  const lastUse = (repoId: string) => Math.max(0, ...Object.values(st.sessions).filter((s) => s.repoId === repoId && s.machineId === machineId).map((s) => s.lastActivityAt ?? 0));
+  const reposHere = Object.values(st.repos)
+    .filter((r) => r.checkouts.some((c) => c.machineId === machineId))
+    .sort((a, b) => lastUse(b.id) - lastUse(a.id) || a.name.localeCompare(b.name));
+  const [repoId, setRepoId] = useState(preset?.repoId ?? presetWt?.repoId ?? reposHere[0]?.id ?? '');
+  const repo = st.repos[repoId];
+  const checkout = repo?.checkouts.find((c) => c.machineId === machineId);
+  const wts = Object.values(st.worktrees)
+    .filter((w) => w.machineId === machineId && w.repoId === repoId && w.exists)
+    .sort((a, b) => Number(b.isMain) - Number(a.isMain) || a.path.localeCompare(b.path));
+  const [mode, setMode] = useState<'existing' | 'new'>(preset?.issue && !preset.worktreeId ? 'new' : 'existing');
+  const [wtId, setWtId] = useState(preset?.worktreeId ?? '');
+  const wt = st.worktrees[wtId] ?? wts[0];
+  const [subpath, setSubpath] = useState(preset?.subpath ?? '');
+  const [issueNum, setIssueNum] = useState<number | ''>(preset?.issue?.number ?? '');
+  const issue = issueNum ? st.issues[`${repoId}#${issueNum}`] : undefined;
+  const repoIssues = Object.values(st.issues)
+    .filter((i) => i.repoId === repoId && i.state === 'OPEN')
+    .sort((a, b) => b.number - a.number);
+  const prefs = st.settings.repoPrefs[repoId] ?? {};
+  const pathTemplate = prefs.worktreePathTemplate || inferPathTemplate(wts, checkout?.mainPath);
+
+  const [branch, setBranch] = useState('');
+  const [path, setPath] = useState('');
+  const [name, setName] = useState('');
+  const [prompt, setPrompt] = useState('');
+  const [base, setBase] = useState('');
+  const [touched, setTouched] = useState<Record<string, boolean>>({});
+  const [busy, setBusy] = useState(false);
+
+  const subpaths = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const s of Object.values(st.sessions)) if (s.repoId === repoId && s.subpath) counts.set(s.subpath, (counts.get(s.subpath) ?? 0) + 1);
+    return [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([p]) => p);
+  }, [st.sessions, repoId]);
+
+  // fill in defaults until the user edits a field
+  useEffect(() => {
+    const title = issue?.title ?? '';
+    const b = expandTemplate(prefs.branchTemplate || DEFAULT_BRANCH_TEMPLATE, { issue: issueNum || undefined, title, user: '' }) || (title ? slugify(title) : '');
+    const folderName = issueNum ? String(issueNum) : slugify(b || title || 'work', 32);
+    if (!touched.branch) setBranch(b);
+    if (!touched.path) setPath(pathTemplate ? expandTemplate(pathTemplate, { name: folderName, issue: issueNum || undefined, title, repoName: repo?.name, repoPath: checkout?.mainPath, repoParent: checkout ? dirName(checkout.mainPath) : '' }) : '');
+    if (!touched.name) setName(issueNum ? `#${issueNum} ${title}`.slice(0, 60).trim() : '');
+    if (!touched.prompt)
+      setPrompt(
+        issueNum && repo?.github
+          ? `Work on GitHub issue #${issueNum} in ${repo.github.owner}/${repo.github.name}: "${title}".\nRead the whole issue first (gh issue view ${issueNum} --repo ${repo.github.owner}/${repo.github.name} --comments), then propose a plan before changing code.`
+          : '',
+      );
+    if (!touched.base) setBase(checkout?.defaultBranch ? `origin/${checkout.defaultBranch}` : '');
+  }, [issueNum, issue?.title, repoId, machineId, pathTemplate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const touch = (k: string) => setTouched((t) => ({ ...t, [k]: true }));
+  const sep = checkout ? pathSep(checkout.mainPath) : '/';
+  const cwdPreview = mode === 'existing' ? (wt ? (subpath ? joinPath(wt.path, subpath) : wt.path) : '') : path ? (subpath ? joinPath(path, subpath) : path) : '';
+
+  const busyFor = (w: WorktreeInfo) => Object.values(st.sessions).filter((s) => s.worktreeId === w.id && s.presence === 'live').length;
+
+  const submit = async () => {
+    if (!machineId) return;
+    const p: StartParams = { machineId, name: name.trim() || undefined, prompt: prompt.trim() || undefined, issue: issueNum && repoId ? { repoId, number: issueNum } : undefined };
+    if (mode === 'existing') {
+      if (!wt) return toast({ level: 'error', title: 'Pick a worktree' });
+      p.cwd = cwdPreview;
+    } else {
+      if (!branch.trim() || !path.trim()) return toast({ level: 'error', title: 'A new worktree needs a branch and a folder' });
+      p.worktree = { repoId, path: path.trim(), branch: branch.trim(), base: base.trim() || undefined, createBranch: true };
+      p.subpath = subpath || undefined;
+    }
+    setBusy(true);
+    const r = await api.start(p);
+    setBusy(false);
+    if (r) {
+      ui.close();
+      ui.setView('map');
+    }
+  };
+
+  const conflictSessions = issueNum
+    ? Object.values(st.sessions).filter((s) => s.presence !== 'ended' && s.meta.issue?.number === issueNum && s.meta.issue.repoId === repoId)
+    : [];
+
+  return (
+    <Modal
+      title="New Claude session"
+      icon={<Play size={17} color="var(--accent)" />}
+      onClose={ui.close}
+      wide
+      footer={
+        <>
+          <span className="hint ellipsis" title={cwdPreview} style={{ flex: 1 }}>
+            {cwdPreview ? `Opens a terminal in ${cwdPreview}` : ''}
+          </span>
+          <button className="btn" onClick={ui.close}>
+            Cancel
+          </button>
+          <button className="btn primary" onClick={() => void submit()} disabled={busy || !machineId || !repoId}>
+            <Play size={13} /> {mode === 'new' ? 'Create worktree & start' : 'Start session'}
+          </button>
+        </>
+      }
+    >
+      <div className="field-row">
+        <Field label="Machine">
+          <select className="select" value={machineId} onChange={(e) => setMachineId(e.target.value)}>
+            {online.map((m) => (
+              <option key={m.id} value={m.id}>
+                {m.label}
+                {m.isHub ? ' (this PC)' : ''}
+              </option>
+            ))}
+          </select>
+        </Field>
+        <Field label="Repository">
+          <select className="select" value={repoId} onChange={(e) => (setRepoId(e.target.value), setWtId(''), setIssueNum(''))}>
+            {!reposHere.length && <option value="">No repos known on this machine yet</option>}
+            {reposHere.map((r) => (
+              <option key={r.id} value={r.id}>
+                {repoFullName(r)}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      {repo?.github && (
+        <Field label="GitHub issue (optional)" hint={issue ? <a href={issue.url} target="_blank" rel="noreferrer">{issue.title}</a> : 'Links the new session to the issue right away.'}>
+          <select className="select" value={issueNum} onChange={(e) => setIssueNum(e.target.value ? Number(e.target.value) : '')}>
+            <option value="">No issue</option>
+            {repoIssues.map((i) => (
+              <option key={i.id} value={i.number}>
+                #{i.number} {i.title}
+              </option>
+            ))}
+          </select>
+        </Field>
+      )}
+      {conflictSessions.length > 0 && (
+        <div className="callout waiting">
+          <AlertTriangle size={16} color="var(--c-waiting)" />
+          <div className="grow">
+            <b>#{issueNum} already has a session</b>
+            {conflictSessions.map((s) => `${titleOf(s)} on ${st.machines[s.machineId]?.label ?? '?'}`).join('; ')}. Consider continuing that one instead.
+          </div>
+        </div>
+      )}
+      <div>
+        <span className="label">Where</span>
+        <div className="choice">
+          <button className={mode === 'existing' ? 'on' : ''} onClick={() => setMode('existing')}>
+            <b>Existing worktree</b>
+            <span>Work in a checkout that already exists</span>
+          </button>
+          <button className={mode === 'new' ? 'on' : ''} onClick={() => setMode('new')}>
+            <b>New worktree</b>
+            <span>Fresh branch + folder, isolated from the others</span>
+          </button>
+        </div>
+      </div>
+      {mode === 'existing' ? (
+        <Field label="Worktree">
+          <select className="select" value={wt?.id ?? ''} onChange={(e) => setWtId(e.target.value)}>
+            {wts.map((w) => {
+              const n = busyFor(w);
+              return (
+                <option key={w.id} value={w.id}>
+                  {w.branch ?? baseName(w.path)} · {worktreeLabel(w, repo)}
+                  {n ? ` · ${n} live session${n > 1 ? 's' : ''}` : ''}
+                </option>
+              );
+            })}
+          </select>
+        </Field>
+      ) : (
+        <>
+          <div className="field-row">
+            <Field label="New branch">
+              <input className="input mono" value={branch} onChange={(e) => (touch('branch'), setBranch(e.target.value))} placeholder="issue-123-fix-login" />
+            </Field>
+            <Field label="From">
+              <input className="input mono" value={base} onChange={(e) => (touch('base'), setBase(e.target.value))} placeholder="origin/main" />
+            </Field>
+          </div>
+          <Field label="Worktree folder" hint={prefs.worktreePathTemplate ? 'From your template for this repo (Settings).' : `Guessed from where your other worktrees live${sep === '\\' ? '' : ''}. Set a template in Settings.`}>
+            <input className="input mono" value={path} onChange={(e) => (touch('path'), setPath(e.target.value))} />
+          </Field>
+        </>
+      )}
+      <Field label="Sub-folder (optional)" hint="For monorepos: start the session inside a project folder.">
+        <input className="input mono" list="subpaths" value={subpath} onChange={(e) => setSubpath(e.target.value)} placeholder="projects/my-app" />
+        <datalist id="subpaths">
+          {subpaths.map((p) => (
+            <option key={p} value={p} />
+          ))}
+        </datalist>
+      </Field>
+      <Field label="Session name (optional)" hint="Shown everywhere, including to other sessions (claude --name).">
+        <input className="input" value={name} onChange={(e) => (touch('name'), setName(e.target.value))} placeholder="e.g. #42 login fix" />
+      </Field>
+      <Field label="First prompt (optional)">
+        <textarea className="textarea" value={prompt} onChange={(e) => (touch('prompt'), setPrompt(e.target.value))} placeholder="What should Claude do? Leave empty to just open the session." />
+      </Field>
+    </Modal>
+  );
+}
+
+// ───────────────────────────── session picker ─────────────────────────────
+
+function SessionPicker({ exclude, value, onPick }: { exclude: string; value?: string; onPick: (key: string) => void }) {
+  const { sessions, machines, settings, now } = useStore(useShallow((s) => ({ sessions: s.sessions, machines: s.machines, settings: s.settings, now: s.now })));
+  const [q, setQ] = useState('');
+  const list = Object.values(sessions)
+    .filter((s) => s.key !== exclude && !s.meta.hidden && (s.presence !== 'ended' || now - (s.lastActivityAt ?? 0) < 3 * 86_400_000))
+    .filter((s) => !q || `${titleOf(s)} ${s.cwd} ${s.handle} ${machines[s.machineId]?.label}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => Number(b.presence === 'live') - Number(a.presence === 'live') || (b.lastActivityAt ?? 0) - (a.lastActivityAt ?? 0));
+  return (
+    <>
+      <input className="input" placeholder="Find a session…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <div className="pick-list">
+        {list.slice(0, 60).map((s) => {
+          const m = machines[s.machineId];
+          const st = statusOf(s, settings, now);
+          return (
+            <button key={s.key} className={`pick-item${value === s.key ? ' on' : ''}`} onClick={() => onPick(s.key)}>
+              <StatusDot tone={st.tone} />
+              <span className="grow">
+                <div style={{ fontWeight: 600 }}>{titleOf(s)}</div>
+                <div className="hint">
+                  {baseName(s.cwd)} · {s.handle} · {ago(s.lastActivityAt, now)}
+                </div>
+              </span>
+              {m && <span className="chip" style={{ color: hueColor(m.hue, 40) }}>{m.label}</span>}
+            </button>
+          );
+        })}
+        {!list.length && <div className="empty">No other sessions.</div>}
+      </div>
+    </>
+  );
+}
+
+function introText(a: SessionView, b: SessionView, machineLabel: (id: string) => string): string {
+  const same = a.machineId === b.machineId;
+  return [
+    `Please coordinate with another Claude Code session: "${titleOf(b)}" on ${machineLabel(b.machineId)}, working in ${b.cwd}${b.gitBranch ? ` (branch ${b.gitBranch})` : ''}.`,
+    same && b.peerName
+      ? `It is on this machine; reach it with SendMessage to "${b.peerName}".`
+      : `It is on another machine; use ListAgents to find it (Remote Control must be on in both), or clamux-msg send ${b.handle} "<message>" if the clamux plugin is installed.`,
+    'Introduce yourself and what you are working on.',
+  ].join('\n');
+}
+
+export function ConnectDialog({ from, to: preset }: { from: string; to?: string }) {
+  const sessions = useStore((s) => s.sessions);
+  const machines = useStore((s) => s.machines);
+  const [to, setTo] = useState(preset ?? '');
+  const [note, setNote] = useState('');
+  const a = sessions[from];
+  const b = sessions[to];
+  if (!a) return null;
+  const noPlugin = [a, b].filter((x): x is SessionView => !!x && !x.hooked);
+  const label = (id: string) => machines[id]?.label ?? 'another machine';
+  return (
+    <Modal
+      title={`Connect "${titleOf(a)}"`}
+      icon={<Link2 size={17} color="var(--c-link)" />}
+      onClose={ui.close}
+      footer={
+        <>
+          {b && (
+            <button className="btn ghost" title="Copy an introduction to paste into the session yourself" onClick={() => void copyText(introText(a, b, label)).then(() => toast({ level: 'success', title: 'Introduction copied: paste it into the first session' }, 3000))}>
+              Copy intro instead
+            </button>
+          )}
+          <span className="spacer" />
+          <button className="btn" disabled={!b} onClick={() => void api.link(from, to, note || undefined).then((r) => r && ui.close())}>
+            Just draw the link
+          </button>
+          <button className="btn primary" disabled={!b} onClick={() => void api.connect(from, to, note || undefined).then((r) => r && ui.close())}>
+            <Link2 size={13} /> Connect & introduce
+          </button>
+        </>
+      }
+    >
+      <div className="hint">
+        Both sessions get a short message introducing the other one (its handle, machine, repo and folder), so they can message each other with <code>clamux-msg send</code>, across machines too. The link is drawn on the map.
+      </div>
+      <SessionPicker exclude={from} value={to} onPick={setTo} />
+      <Field label="Why (optional)" hint="Included in the introduction.">
+        <input className="input" value={note} onChange={(e) => setNote(e.target.value)} placeholder="e.g. the backend session owns the API; agree on the new endpoint" />
+      </Field>
+      {noPlugin.length > 0 && (
+        <div className="callout">
+          <AlertTriangle size={16} color="var(--c-cache)" />
+          <div className="grow">
+            <b>The clamux plugin has not reported from {noPlugin.map((s) => `"${titleOf(s)}"`).join(' and ')}</b>
+            Messages wait until that session runs the plugin (run <code>clamux plugin install</code>, then /reload-plugins in it). Or use "Copy intro instead" and paste it yourself.
+          </div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+export function MessageDialog({ to }: { to: string }) {
+  const s = useStore((st) => st.sessions[to]);
+  const machine = useStore((st) => (s ? st.machines[s.machineId] : undefined));
+  const [text, setText] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!s) return null;
+  const send = async () => {
+    if (!text.trim()) return;
+    setBusy(true);
+    const r = await api.message(to, text.trim());
+    setBusy(false);
+    if (r) {
+      toast({ level: r.state === 'delivered' ? 'success' : 'info', title: r.state === 'delivered' ? 'Delivered' : 'Queued', body: r.state === 'delivered' ? 'The session has it now.' : 'It will be delivered when the session listens for clamux messages.' }, 4000);
+      ui.close();
+    }
+  };
+  return (
+    <Modal
+      title={`Message "${titleOf(s)}"`}
+      icon={<Send size={17} color="var(--accent)" />}
+      onClose={ui.close}
+      footer={
+        <>
+          <button className="btn ghost" onClick={() => void copyText(text).then(() => toast({ level: 'success', title: 'Copied' }, 2000))} disabled={!text}>
+            Copy instead
+          </button>
+          <span className="spacer" />
+          <span className="hint">Ctrl+Enter to send</span>
+          <button className="btn primary" onClick={() => void send()} disabled={busy || !text.trim()}>
+            <Send size={13} /> Send
+          </button>
+        </>
+      }
+    >
+      <div className="hint">
+        Goes to the session on {machine?.label ?? 'its machine'} and wakes it if idle. It arrives as a "[clamux] Message from the user" reminder, separate from what you type in its terminal.
+      </div>
+      {!s.mailbox && (
+        <div className="callout">
+          <AlertTriangle size={16} color="var(--c-cache)" />
+          <div className="grow">
+            <b>Not listening right now</b>
+            {s.presence !== 'live' ? 'The session is not running.' : s.hooked ? 'It will pick the message up after its current turn.' : 'The clamux plugin is not active in this session (clamux plugin install).'} The message is kept until it can be delivered.
+          </div>
+        </div>
+      )}
+      <textarea
+        className="textarea"
+        style={{ minHeight: 140 }}
+        autoFocus
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && void send()}
+        placeholder="What should it know or do?"
+      />
+    </Modal>
+  );
+}
+
+export function LinkIssueDialog({ sessionKey }: { sessionKey: string }) {
+  const s = useStore((st) => st.sessions[sessionKey]);
+  const issues = useStore((st) => st.issues);
+  const repo = useStore((st) => (s?.repoId ? st.repos[s.repoId] : undefined));
+  const [q, setQ] = useState('');
+  const [num, setNum] = useState('');
+  if (!s || !repo) return null;
+  const list = Object.values(issues)
+    .filter((i) => i.repoId === repo.id && (i.state === 'OPEN' || s.meta.issue?.number === i.number))
+    .filter((i) => !q || `#${i.number} ${i.title}`.toLowerCase().includes(q.toLowerCase()))
+    .sort((a, b) => b.number - a.number);
+  const pick = (number: number) => void api.meta(s.key, { issue: { repoId: repo.id, number } }).then(() => ui.close());
+  return (
+    <Modal title={`Link an issue · ${repoFullName(repo)}`} icon={<CircleDot size={17} color="var(--gh-open)" />} onClose={ui.close}>
+      <input className="input" placeholder="Search open issues…" value={q} onChange={(e) => setQ(e.target.value)} autoFocus />
+      <div className="pick-list">
+        {s.suggestions.map((g) => (
+          <button key={`sg${g.number}`} className="pick-item" onClick={() => pick(g.number)}>
+            <CircleDot size={14} color="var(--gh-open)" />
+            <span className="grow">
+              <div>
+                <b>#{g.number}</b> {issues[`${repo.id}#${g.number}`]?.title ?? ''}
+              </div>
+              <div className="hint">suggested from the {g.source}</div>
+            </span>
+          </button>
+        ))}
+        {list.slice(0, 100).map((i) => (
+          <button key={i.id} className={`pick-item${s.meta.issue?.number === i.number ? ' on' : ''}`} onClick={() => pick(i.number)}>
+            <CircleDot size={14} color="var(--gh-open)" />
+            <span className="grow">
+              <div>
+                <b>#{i.number}</b> {i.title}
+              </div>
+            </span>
+          </button>
+        ))}
+        {!list.length && <div className="empty">No open issues{q ? ' match' : ''}.</div>}
+      </div>
+      <div className="row">
+        <input className="input" style={{ width: 160 }} placeholder="Other issue #" value={num} onChange={(e) => setNum(e.target.value.replace(/\D/g, ''))} />
+        <button className="btn" disabled={!num} onClick={() => pick(Number(num))}>
+          Link #{num || '…'}
+        </button>
+        <span className="spacer" />
+        <button className="btn ghost" onClick={() => void api.meta(s.key, { issue: null }).then(() => ui.close())}>
+          No issue
+        </button>
+      </div>
+    </Modal>
+  );
+}
+
+export function AddMachineDialog() {
+  const hub = useStore((s) => s.hub);
+  if (!hub) return null;
+  const host = hub.urls[0]?.replace(/^https?:\/\//, '').replace(/:\d+$/, '') ?? '<this-pc-address>';
+  const base = `http://${host}:${hub.port}`;
+  const token = hub.token ?? '<token: run `clamux token` on this PC>';
+  return (
+    <Modal title="Add another machine" icon={<MonitorUp size={17} color="var(--accent)" />} onClose={ui.close} wide>
+      <div className="hint">
+        Run the clamux helper on the other computer. It watches that machine's Claude sessions and lets you open terminals, resume and start sessions there from here. It needs Node.js 22 or newer.
+      </div>
+      {!hub.lanEnabled && (
+        <div className="callout waiting">
+          <AlertTriangle size={16} color="var(--c-waiting)" />
+          <div className="grow">
+            <b>This hub only accepts connections from this PC</b>
+            Restart it with <code>clamux hub --lan</code> (allow Node through the firewall when Windows asks). Use your LAN or VPN address (e.g. Tailscale) below.
+          </div>
+        </div>
+      )}
+      <div>
+        <span className="label">Windows (PowerShell)</span>
+        <Code text={`Invoke-WebRequest "${base}/clamux.mjs?token=${token}" -OutFile clamux.mjs\nnode clamux.mjs agent --hub ws://${host}:${hub.port} --token ${token}`} />
+      </div>
+      <div>
+        <span className="label">macOS / Linux</span>
+        <Code text={`curl -fLo clamux.mjs "${base}/clamux.mjs?token=${token}"\nnode clamux.mjs agent --hub ws://${host}:${hub.port} --token ${token}`} />
+      </div>
+      <div className="hint">
+        For permission alerts and messaging on that machine too, also run <code>node clamux.mjs plugin install</code> there. {hub.urls.length > 1 ? `This PC's addresses: ${hub.urls.join(', ')}.` : ''}
+      </div>
+    </Modal>
+  );
+}
+
+export function SettingsDialog() {
+  const { settings, machines, repos, github } = useStore(useShallow((s) => ({ settings: s.settings, machines: s.machines, repos: s.repos, github: s.github })));
+  const [perm, setPerm] = useState(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
+  const num = (v: string, min: number, max: number) => Math.max(min, Math.min(max, Number(v) || min));
+  const ghRepos = Object.values(repos).filter((r) => r.checkouts.length);
+  return (
+    <Modal title="Settings" icon={<Settings size={17} />} onClose={ui.close} wide>
+      <div className="field-row">
+        <Field label="Theme">
+          <div className="seg">
+            {(['system', 'light', 'dark'] as const).map((t) => (
+              <button key={t} className={settings.theme === t ? 'on' : ''} onClick={() => void api.settings({ theme: t })}>
+                {t[0]!.toUpperCase() + t.slice(1)}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field label="Desktop notifications" hint={perm === 'denied' ? 'Blocked in this browser: allow them in the site settings.' : undefined}>
+          {perm === 'granted' ? (
+            <span className="chip ok">allowed</span>
+          ) : (
+            <button className="btn small" onClick={() => void askNotificationPermission().then((p) => setPerm(p))}>
+              Allow notifications
+            </button>
+          )}
+        </Field>
+      </div>
+      <div className="field-row">
+        <label className="row">
+          <Toggle on={settings.notifyNeedsYou} onChange={(v) => void api.settings({ notifyNeedsYou: v })} /> Notify when a session needs me
+        </label>
+        <label className="row">
+          <Toggle on={settings.notifyDone} onChange={(v) => void api.settings({ notifyDone: v })} /> Notify when a session finishes
+        </label>
+      </div>
+      <div className="field-row">
+        <Field label="Warn when the prompt cache expires within (minutes)">
+          <input className="input" type="number" value={settings.cacheWarnMinutes} onChange={(e) => void api.settings({ cacheWarnMinutes: num(e.target.value, 1, 59) })} />
+        </Field>
+        <Field label="Show ended sessions on the map for (hours)">
+          <input className="input" type="number" value={settings.recentHours} onChange={(e) => void api.settings({ recentHours: num(e.target.value, 1, 24 * 30) })} />
+        </Field>
+      </div>
+      <label className="row">
+        <Toggle on={settings.hideHeadless} onChange={(v) => void api.settings({ hideHeadless: v })} /> Hide headless sessions (claude -p, SDK)
+      </label>
+      <div>
+        <span className="label">Machines</span>
+        {Object.values(machines).map((m) => (
+          <div key={m.id} className="row" style={{ marginBottom: 6 }}>
+            <span className="dot" style={{ background: hueColor(m.hue) }} />
+            <input className="input" style={{ width: 220 }} defaultValue={m.label} onBlur={(e) => e.target.value !== m.label && void api.machine(m.id, { label: e.target.value })} />
+            <input type="range" min={0} max={359} defaultValue={m.hue} title="Color" onMouseUp={(e) => void api.machine(m.id, { hue: Number((e.target as HTMLInputElement).value) })} />
+            <span className="hint">
+              {m.hostname} · {m.platform} · {m.online ? 'online' : `offline ${ago(m.lastSeen)}`}
+            </span>
+            {!m.online && (
+              <button className="btn small ghost danger" onClick={() => void api.forgetMachine(m.id)}>
+                Forget
+              </button>
+            )}
+          </div>
+        ))}
+      </div>
+      <div>
+        <span className="label">New worktree templates</span>
+        <div className="hint" style={{ marginBottom: 6 }}>
+          Folder tokens: {'{name}'} (issue number or slug), {'{issue}'}, {'{slug}'}, {'{repoName}'}, {'{repoParent}'}. Branch tokens: {'{issue}'}, {'{slug}'}, {'{Slug}'}, {'{yymmdd}'}, {'{date}'}.
+        </div>
+        {ghRepos.map((r) => {
+          const p = settings.repoPrefs[r.id] ?? {};
+          return (
+            <div key={r.id} className="row" style={{ marginBottom: 6 }}>
+              <span className="ellipsis" style={{ width: 170, fontWeight: 600 }}>
+                {r.name}
+              </span>
+              <input className="input mono" placeholder="folder, e.g. C:\dev\repo-worktree\{name}" defaultValue={p.worktreePathTemplate ?? ''} onBlur={(e) => void api.settings({ repoPrefs: { [r.id]: { ...p, worktreePathTemplate: e.target.value || undefined } } })} />
+              <input className="input mono" style={{ width: 230 }} placeholder={`branch, e.g. ${DEFAULT_BRANCH_TEMPLATE}`} defaultValue={p.branchTemplate ?? ''} onBlur={(e) => void api.settings({ repoPrefs: { [r.id]: { ...p, branchTemplate: e.target.value || undefined } } })} />
+            </div>
+          );
+        })}
+      </div>
+      <div className="hint">
+        GitHub: {github.available ? `connected as ${github.user ?? 'you'} via gh` : (github.error ?? 'not connected')}. Claude Code plugin (permission alerts, messaging): run <code>clamux plugin install</code> on each machine.
+      </div>
+    </Modal>
+  );
+}
+
+export function Dialogs() {
+  const dialog = useStore((s) => s.dialog) as Dialog;
+  if (!dialog) return null;
+  switch (dialog.kind) {
+    case 'new-session':
+      return <NewSessionDialog preset={dialog.preset} />;
+    case 'connect':
+      return <ConnectDialog from={dialog.from} to={dialog.to} />;
+    case 'message':
+      return <MessageDialog to={dialog.to} />;
+    case 'link-issue':
+      return <LinkIssueDialog sessionKey={dialog.key} />;
+    case 'add-machine':
+      return <AddMachineDialog />;
+    case 'settings':
+      return <SettingsDialog />;
+  }
+}

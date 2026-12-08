@@ -1,0 +1,408 @@
+/**
+ * Shared data model for clamux.
+ *
+ * Agents (one per machine) produce MachineInfo, RepoInfo, WorktreeInfo and SessionInfo.
+ * The hub merges them, adds its own persisted metadata (labels, issue links, acks,
+ * session links) plus GitHub data, and streams the result to the UI.
+ *
+ * All timestamps are epoch milliseconds.
+ */
+
+export type Platform = 'win32' | 'darwin' | 'linux' | (string & {});
+
+// ───────────────────────────── machines ─────────────────────────────
+
+export interface MachineCapabilities {
+  git: boolean;
+  gh: boolean;
+  claude: boolean;
+  /** Can open terminal windows / tabs (has a desktop). */
+  terminal: boolean;
+  /** Name of the terminal launcher that will be used, e.g. "wt", "Terminal.app". */
+  terminalName?: string;
+  /** VS Code (`code`) is on PATH. */
+  editor: boolean;
+}
+
+export interface MachineInfo {
+  /** Stable id, generated once and stored in ~/.clamux/config.json */
+  id: string;
+  hostname: string;
+  /** User-facing label (defaults to hostname). */
+  label: string;
+  platform: Platform;
+  user: string;
+  homeDir: string;
+  claudeDir: string;
+  agentVersion: string;
+  capabilities: MachineCapabilities;
+  /** Port of the agent's localhost hook receiver. */
+  hookPort?: number;
+}
+
+export interface Machine extends MachineInfo {
+  online: boolean;
+  /** This machine runs the hub (the command center). */
+  isHub: boolean;
+  lastSeen: number;
+  connectedAt?: number;
+  address?: string;
+  /** Accent color (hsl hue 0-360) used for lanes and cross-machine links. */
+  hue: number;
+}
+
+// ───────────────────────────── git ─────────────────────────────
+
+export interface GitHubRef {
+  host: string;
+  owner: string;
+  name: string;
+}
+
+/** A repository clone as seen from one machine (its main checkout there). */
+export interface RepoInfo {
+  /** Unique per clone: `${machineId}|${commonDir}` */
+  key: string;
+  /**
+   * Repo id, shared across machines when the repo has a remote:
+   * "github.com/owner/name" (lower-cased). Repos without a remote get
+   * "local:<machineId>:<commonDir>".
+   */
+  id: string;
+  machineId: string;
+  name: string;
+  mainPath: string;
+  commonDir: string;
+  remoteUrl?: string;
+  github?: GitHubRef;
+  defaultBranch?: string;
+}
+
+export interface WorktreeStatus {
+  /** Changed tracked files (staged or not). */
+  changed: number;
+  untracked: number;
+  ahead: number;
+  behind: number;
+  upstream?: string;
+  checkedAt: number;
+}
+
+export interface WorktreeInfo {
+  /** `${machineId}|${normalized path}` */
+  id: string;
+  machineId: string;
+  repoId: string;
+  path: string;
+  branch?: string;
+  head?: string;
+  isMain: boolean;
+  detached?: boolean;
+  locked?: boolean;
+  prunable?: boolean;
+  exists: boolean;
+  status?: WorktreeStatus;
+  lastCommit?: { sha: string; subject: string; at: number };
+}
+
+// ───────────────────────────── sessions ─────────────────────────────
+
+/** live: a claude process is running it. interrupted: its process died without exiting (crash, forced reboot). ended: history. */
+export type SessionPresence = 'live' | 'interrupted' | 'ended';
+/** Only meaningful while live. waiting = blocked on a permission prompt or a question. */
+export type SessionActivity = 'working' | 'waiting' | 'idle' | 'unknown';
+
+export interface ToolActivity {
+  id?: string;
+  name: string;
+  summary: string;
+  at: number;
+  done: boolean;
+  isError?: boolean;
+}
+
+export interface TodoItem {
+  content: string;
+  status: string; // pending | in_progress | completed
+  activeForm?: string;
+}
+
+export interface SentMessage {
+  to: string;
+  summary?: string;
+  at: number;
+}
+
+export interface PendingNotice {
+  kind: 'permission' | 'question' | 'idle' | 'error' | 'other';
+  message: string;
+  at: number;
+}
+
+export interface SessionInfo {
+  /** `${machineId}|${sessionId}` */
+  key: string;
+  sessionId: string;
+  machineId: string;
+  presence: SessionPresence;
+  activity: SessionActivity;
+  pid?: number;
+  /** Latest working directory. */
+  cwd: string;
+  /** Directory the session started in (owns the transcript folder). */
+  originCwd?: string;
+  cwdExists: boolean;
+  transcriptPath?: string;
+  transcriptBytes?: number;
+
+  // where it works (resolved by the agent)
+  repoId?: string;
+  worktreeId?: string;
+  /** cwd relative to the worktree root ('' when at the root). Monorepo sub-project. */
+  subpath?: string;
+
+  // naming
+  /** Name other sessions use to reach it with SendMessage (from Claude Code's live registry). */
+  peerName?: string;
+  peerNameSource?: string;
+  /** Name set with /rename or --name. */
+  agentName?: string;
+  /** Title Claude Code generates from the conversation. */
+  aiTitle?: string;
+  firstPrompt?: string;
+  lastPrompt?: string;
+  lastPromptAt?: number;
+  lastAssistantText?: string;
+  lastAssistantAt?: number;
+  awaySummary?: string;
+  awaySummaryAt?: number;
+
+  // time
+  startedAt?: number;
+  lastActivityAt?: number;
+  statusSince?: number;
+  turnEndedAt?: number;
+  endedAt?: number;
+  endReason?: string;
+
+  // context
+  gitBranch?: string;
+  model?: string;
+  permissionMode?: string;
+  version?: string;
+  entrypoint?: string;
+  kind?: string;
+  promptCount?: number;
+  toolCount?: number;
+  /** Counts come from part of a very large transcript, so they are lower bounds. */
+  countsPartial?: boolean;
+  /** Tokens in the context window as of the last model call. */
+  contextTokens?: number;
+  /** Prompt-cache TTL observed in the session's API usage (300 or 3600). */
+  cacheTtlSec?: number;
+  /** When the prompt cache goes cold if the session stays idle. */
+  cacheExpiresAt?: number;
+  lastTool?: ToolActivity;
+  todos?: TodoItem[];
+  sentMessages?: SentMessage[];
+  issueMentions?: number[];
+  remote?: { bridgeSessionId?: string; url?: string };
+  pendingNotice?: PendingNotice;
+  subagentsActive?: number;
+  /** clamux hook events have been received for this session. */
+  hooked?: boolean;
+  /** The session can receive clamux messages right now (its mailbox hook is listening). */
+  mailbox?: boolean;
+  /** Set by the hub: the machine is offline, so this is the last known state. */
+  machineOffline?: boolean;
+}
+
+// ───────────────────────────── hub-side ─────────────────────────────
+
+export interface IssueKey {
+  repoId: string;
+  number: number;
+}
+
+export interface SessionMeta {
+  /** User label shown instead of the generated title. */
+  label?: string;
+  /** Confirmed GitHub issue. null = explicitly "no issue". */
+  issue?: IssueKey | null;
+  pinned?: boolean;
+  hidden?: boolean;
+  /** Last time the user looked at / acknowledged this session. */
+  ackAt?: number;
+  /** User dismissed the "interrupted" state. */
+  dismissedAt?: number;
+  notes?: string;
+}
+
+export type IssueSuggestionSource = 'pr' | 'branch' | 'folder' | 'prompt' | 'name';
+
+export interface IssueSuggestion extends IssueKey {
+  source: IssueSuggestionSource;
+  /** 0..1 */
+  confidence: number;
+}
+
+export interface SessionView extends SessionInfo {
+  meta: SessionMeta;
+  suggestions: IssueSuggestion[];
+  /** clamux handle: short, stable address for clamux messaging. */
+  handle: string;
+}
+
+export interface Repo {
+  id: string;
+  name: string;
+  github?: GitHubRef;
+  remoteUrl?: string;
+  checkouts: { machineId: string; mainPath: string; defaultBranch?: string }[];
+}
+
+export interface Issue {
+  id: string; // `${repoId}#${number}`
+  repoId: string;
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  labels: { name: string; color?: string }[];
+  assignees: string[];
+  author?: string;
+  updatedAt?: number;
+}
+
+export interface PullRequest {
+  id: string; // `${repoId}!${number}`
+  repoId: string;
+  number: number;
+  title: string;
+  state: string;
+  url: string;
+  headRefName: string;
+  isDraft: boolean;
+  reviewDecision?: string;
+  closingIssues: number[];
+  author?: string;
+  updatedAt?: number;
+}
+
+export interface SessionLink {
+  id: string;
+  a: string; // session key
+  b: string; // session key
+  kind: 'user' | 'messages';
+  note?: string;
+  createdAt: number;
+  messageCount?: number;
+  lastMessageAt?: number;
+}
+
+export interface ClamuxMessage {
+  id: string;
+  /** session key, or 'user' for messages typed in the UI. */
+  from: string;
+  to: string;
+  text: string;
+  at: number;
+  state: 'queued' | 'delivered' | 'failed';
+  deliveredAt?: number;
+  error?: string;
+  /** The target machine's agent has the message (delivered or queued there). */
+  handedOff?: boolean;
+}
+
+export interface RepoPrefs {
+  /** Where new worktrees go. Tokens: {repoPath} {repoParent} {repoName} {name} {issue} {slug} */
+  worktreePathTemplate?: string;
+  /** Branch name template. Tokens: {issue} {slug} {Slug} {date} {yymmdd} {user} */
+  branchTemplate?: string;
+}
+
+export interface HubSettings {
+  theme: 'system' | 'light' | 'dark';
+  groupBy: 'machine' | 'repo';
+  notifyNeedsYou: boolean;
+  notifyDone: boolean;
+  /** Warn when an idle session's prompt cache expires within this many minutes. */
+  cacheWarnMinutes: number;
+  /** Show ended sessions on the map if active within this many hours. */
+  recentHours: number;
+  /** Hide sessions started with -p / the SDK. */
+  hideHeadless: boolean;
+  githubRefreshSec: number;
+  repoPrefs: Record<string, RepoPrefs>;
+}
+
+export const DEFAULT_SETTINGS: HubSettings = {
+  theme: 'system',
+  groupBy: 'machine',
+  notifyNeedsYou: true,
+  notifyDone: true,
+  cacheWarnMinutes: 15,
+  recentHours: 48,
+  hideHeadless: true,
+  githubRefreshSec: 180,
+  repoPrefs: {},
+};
+
+export interface GitHubStatus {
+  available: boolean;
+  user?: string;
+  error?: string;
+  lastFetchAt?: number;
+  fetching?: boolean;
+  /** Repo ids whose issues / PRs have been fetched at least once. */
+  fetched?: string[];
+}
+
+export interface HubInfo {
+  version: string;
+  machineId: string;
+  startedAt: number;
+  port: number;
+  host: string;
+  /** LAN URLs remote agents can use. */
+  urls: string[];
+  lanEnabled: boolean;
+  /** Token remote agents need (only sent to local UI clients). */
+  token?: string;
+  bundleAvailable: boolean;
+}
+
+export interface UiState {
+  hub: HubInfo;
+  machines: Machine[];
+  repos: Repo[];
+  worktrees: WorktreeInfo[];
+  sessions: SessionView[];
+  issues: Issue[];
+  prs: PullRequest[];
+  links: SessionLink[];
+  messages: ClamuxMessage[];
+  settings: HubSettings;
+  github: GitHubStatus;
+}
+
+export type CollectionName = 'machines' | 'repos' | 'worktrees' | 'sessions' | 'issues' | 'prs' | 'links' | 'messages';
+
+export interface UiPatch {
+  upsert?: Partial<{ [K in CollectionName]: UiState[K] }>;
+  remove?: Partial<Record<CollectionName, string[]>>;
+  settings?: HubSettings;
+  github?: GitHubStatus;
+  hub?: HubInfo;
+}
+
+export interface UiEvent {
+  kind: 'toast' | 'session-transition' | 'message';
+  level?: 'info' | 'success' | 'warning' | 'error';
+  title: string;
+  body?: string;
+  sessionKey?: string;
+  /** For session-transition: the new attention state. */
+  attention?: 'needs-you' | 'done' | 'interrupted';
+  at: number;
+}

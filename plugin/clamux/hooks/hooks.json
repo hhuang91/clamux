@@ -1,0 +1,26 @@
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-hook.mjs\" SessionStart", "async": true, "timeout": 15 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-mailbox.mjs\"", "async": true, "asyncRewake": true }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-hook.mjs\" UserPromptSubmit", "async": true, "timeout": 15 }] }],
+    "Notification": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-hook.mjs\" Notification", "async": true, "timeout": 15 }] }],
+    "PermissionRequest": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-hook.mjs\" PermissionRequest", "async": true, "timeout": 15 }] }],
+    "Stop": [
+      {
+        "hooks": [
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-hook.mjs\" Stop", "async": true, "timeout": 15 },
+          { "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-mailbox.mjs\"", "async": true, "asyncRewake": true }
+        ]
+      }
+    ],
+    "StopFailure": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-hook.mjs\" StopFailure", "async": true, "timeout": 15 }] }],
+    "CwdChanged": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-hook.mjs\" CwdChanged", "async": true, "timeout": 15 }] }],
+    "SessionEnd": [{ "hooks": [{ "type": "command", "command": "node \"${CLAUDE_PLUGIN_ROOT}/scripts/clamux-hook.mjs\" SessionEnd", "timeout": 3 }] }]
+  }
+}
