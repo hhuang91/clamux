@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   AlertTriangle,
@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Folder,
   FolderGit2,
+  GripVertical,
   FolderOpen,
   GitBranch,
   GitPullRequest,
@@ -30,6 +31,7 @@ import {
   buildLanes,
   issueConflicts,
   issueId,
+  issueUrl,
   sessionIssue,
   statusOf,
   titleOf,
@@ -38,11 +40,35 @@ import {
   type FolderGroup,
   type Lane,
   type RepoGroup,
+  type SessionIssue,
   type WtGroup,
 } from '../../lib/model';
 import { ui, useStore } from '../../store';
 import { CacheRing, GitHubMark, MachineIcon, ProgressBar, StatusDot, TimeAgo } from '../ui';
 import { ConnectorLayer, RegistryProvider, useCreateRegistry, useRegistry, type EdgeSpec } from './connectors';
+
+/** An issue badge that opens the issue on GitHub (without selecting the card under it). */
+function IssueLink({ si, className, title }: { si: SessionIssue; className: string; title: string }) {
+  const url = issueUrl(si);
+  const body = (
+    <>
+      <CircleDot size={11} />#{si.key.number}
+    </>
+  );
+  if (!url) {
+    return (
+      <span className={className} title={title}>
+        {body}
+      </span>
+    );
+  }
+  return (
+    <a className={className} href={url} target="_blank" rel="noreferrer" title={`${title}
+Open on GitHub`} onClick={(e) => e.stopPropagation()}>
+      {body}
+    </a>
+  );
+}
 
 function stop(fn: () => void) {
   return (e: MouseEvent) => {
@@ -159,9 +185,11 @@ const SessionCard = memo(function SessionCard({ s }: { s: SessionView }) {
           </span>
         ) : null}
         {si && (
-          <span className={`chip issue${si.confirmed ? '' : ' suggested'}${si.issue?.state === 'CLOSED' ? ' closed' : ''}`} title={si.issue ? `#${si.key.number} ${si.issue.title}${si.confirmed ? '' : ` (guessed from the ${si.source})`}` : `#${si.key.number}`}>
-            <CircleDot size={11} />#{si.key.number}
-          </span>
+          <IssueLink
+            si={si}
+            className={`chip issue${si.confirmed ? '' : ' suggested'}${si.issue?.state === 'CLOSED' ? ' closed' : ''}`}
+            title={si.issue ? `#${si.key.number} ${si.issue.title}${si.confirmed ? '' : ` (guessed from the ${si.source})`}` : `#${si.key.number}`}
+          />
         )}
         {linkCount > 0 && (
           <span className="chip link" title="Connected sessions">
@@ -312,9 +340,7 @@ function WorktreeNode({ g, rg }: { g: WtGroup; rg: RepoGroup }) {
           </a>
         )}
         {[...issueSet.values()].map((si) => (
-          <span key={si!.key.number} className="chip issue" title={si!.issue?.title}>
-            <CircleDot size={11} />#{si!.key.number}
-          </span>
+          <IssueLink key={si!.key.number} si={si!} className="chip issue" title={si!.issue ? `#${si!.key.number} ${si!.issue.title}` : `#${si!.key.number}`} />
         ))}
         {others.length > 0 && (
           <span className="chip outline" title={`The same branch is checked out on ${others.join(', ')}`}>
@@ -344,7 +370,7 @@ function WorktreeNode({ g, rg }: { g: WtGroup; rg: RepoGroup }) {
   );
 }
 
-function RepoNode({ rg }: { rg: RepoGroup }) {
+function RepoNode({ rg, grip }: { rg: RepoGroup; grip?: ReactNode }) {
   const reg = useRegistry();
   const expanded = useStore((st) => !!st.expandedRepos[rg.key]);
   const counts = useStore(
@@ -362,6 +388,7 @@ function RepoNode({ rg }: { rg: RepoGroup }) {
   return (
     <div ref={reg.ref(`repo:${rg.key}`)} className="node repo-node" onMouseEnter={() => ui.hover(`repo:${rg.key}`)} onMouseLeave={() => ui.hover(undefined)}>
       <div className="name" title={repo.id}>
+        {grip}
         {repo.github ? <GitHubMark size={16} /> : <FolderGit2 size={16} />}
         <span>{repo.github?.name ?? repo.name}</span>
       </div>
@@ -405,11 +432,62 @@ function RepoNode({ rg }: { rg: RepoGroup }) {
   );
 }
 
-function RepoBlock({ rg }: { rg: RepoGroup }) {
+/** The repo being dragged (drag data is unreadable during dragover). */
+let draggingRepo: { id: string; machineId: string } | undefined;
+
+/** Put `moved` before or after `target` in this lane's order, keeping the rest of the saved order. */
+function reorderRepos(laneIds: string[], moved: string, target: string, after: boolean): string[] {
+  const lane = laneIds.filter((id) => id !== moved);
+  const at = lane.indexOf(target);
+  lane.splice(at < 0 ? lane.length : at + (after ? 1 : 0), 0, moved);
+  const saved = useStore.getState().settings.repoOrder ?? [];
+  return [...lane, ...saved.filter((id) => !lane.includes(id))];
+}
+
+function RepoBlock({ rg, laneIds }: { rg: RepoGroup; laneIds: string[] }) {
+  const [drop, setDrop] = useState<'before' | 'after' | null>(null);
+  const grip = (
+    <span
+      className="repo-grip"
+      draggable
+      title="Drag to reorder repos"
+      onClick={(e) => e.stopPropagation()}
+      onDragStart={(e) => {
+        draggingRepo = { id: rg.repo.id, machineId: rg.machineId };
+        e.dataTransfer.effectAllowed = 'move';
+        e.dataTransfer.setData('text/plain', rg.repo.id);
+        const block = (e.currentTarget as HTMLElement).closest('.repo-block');
+        if (block) e.dataTransfer.setDragImage(block, 24, 24);
+      }}
+      onDragEnd={() => (draggingRepo = undefined)}
+    >
+      <GripVertical size={14} />
+    </span>
+  );
   return (
-    <div className="repo-block">
+    <div
+      className={`repo-block${drop ? ` drop-${drop}` : ''}`}
+      onDragOver={(e) => {
+        if (!draggingRepo || draggingRepo.machineId !== rg.machineId || draggingRepo.id === rg.repo.id) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+        const r = e.currentTarget.getBoundingClientRect();
+        setDrop(e.clientY < r.top + r.height / 2 ? 'before' : 'after');
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(null);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        const moved = draggingRepo?.id;
+        const side = drop;
+        setDrop(null);
+        draggingRepo = undefined;
+        if (moved && side) void api.settings({ repoOrder: reorderRepos(laneIds, moved, rg.repo.id, side === 'after') });
+      }}
+    >
       <div>
-        <RepoNode rg={rg} />
+        <RepoNode rg={rg} grip={grip} />
       </div>
       <div className="wt-list">
         {rg.groups.map((g) => (
@@ -508,7 +586,7 @@ function MachineLane({ lane }: { lane: Lane }) {
       ) : (
         <div className="lane-body">
           {lane.repos.map((rg) => (
-            <RepoBlock key={rg.key} rg={rg} />
+            <RepoBlock key={rg.key} rg={rg} laneIds={lane.repos.map((x) => x.repo.id)} />
           ))}
           {lane.folders.map((f) => (
             <FolderBlock key={f.key} f={f} machineId={m.id} />
@@ -713,6 +791,9 @@ export function MapView() {
             </span>
             <span>
               <StatusDot tone="ended" /> ended
+            </span>
+            <span>
+              <StatusDot tone="offline" /> machine offline
             </span>
           </div>
           <span className="spacer" />

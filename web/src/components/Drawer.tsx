@@ -16,6 +16,8 @@ import {
   Pencil,
   Pin,
   RotateCcw,
+  ListChecks,
+  Paperclip,
   Send,
   Sparkles,
   SquareTerminal,
@@ -34,6 +36,7 @@ import { deliveryOf } from '../lib/delivery';
 import { ui, useStore } from '../store';
 import { CacheRing, CopyButton, GitHubMark, StatusDot, TimeAgo } from './ui';
 import { ArtifactsSection } from './Artifacts';
+import { senderName } from './Chat';
 
 function resumeCommand(platform: string, s: SessionView): string {
   const cwd = s.cwdExists ? s.cwd : (s.originCwd ?? s.cwd);
@@ -87,10 +90,24 @@ function TitleEditor({ s }: { s: SessionView }) {
   );
 }
 
+/** A message that reached the session through clamux (from you on the dashboard, or another session). */
+function ClamuxMsg({ from, text }: { from?: string; text: string }) {
+  const who = senderName(from);
+  return (
+    <div className={`msg ${who.mine ? 'user' : 'peer'} via`}>
+      <div className="via-who">
+        <Send size={10} /> {who.label}
+      </div>
+      {text}
+    </div>
+  );
+}
+
 function Conversation({ s }: { s: SessionView }) {
   const [items, setItems] = useState<ConversationItem[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [limit, setLimit] = useState(40);
+  const [more, setMore] = useState(false);
   const online = useStore((st) => st.machines[s.machineId]?.online);
   const endRef = useRef<HTMLDivElement>(null);
   const first = useRef(true);
@@ -107,7 +124,11 @@ function Conversation({ s }: { s: SessionView }) {
       () => {
         api
           .conversation(s.key, { limit })
-          .then((r) => !cancelled && setItems(r.items))
+          .then((r) => {
+            if (cancelled) return;
+            setItems(r.items);
+            setMore(r.more);
+          })
           .catch((e: Error) => !cancelled && setError(e.message));
       },
       first.current ? 0 : 900,
@@ -137,7 +158,7 @@ function Conversation({ s }: { s: SessionView }) {
   let lastDay = '';
   return (
     <div className="convo" ref={boxRef}>
-      {items.length >= limit && (
+      {more && (
         <button className="btn small ghost" onClick={() => setLimit((l) => l + 60)}>
           Show earlier
         </button>
@@ -166,6 +187,18 @@ function Conversation({ s }: { s: SessionView }) {
               <div className="msg system">
                 <Sparkles size={12} /> {it.text}
               </div>
+            )}
+            {it.kind === 'clamux' && <ClamuxMsg from={it.from} text={it.text} />}
+            {it.kind === 'artifact' && (
+              <div className="msg system">
+                <Paperclip size={12} /> Shared {(it.files ?? []).map((f) => baseName(f)).join(', ') || 'a file'}
+                {it.text ? `: ${it.text}` : ''}
+              </div>
+            )}
+            {it.kind === 'plan' && (
+              <button className="msg system plan-link" onClick={() => ui.openChat(s.key)} title="Read the plan in the chat">
+                <ListChecks size={12} /> Plan: {it.text.split('\n').find((l) => l.trim())?.replace(/^#+\s*/, '') ?? 'proposed a plan'}
+              </button>
             )}
           </div>
         );
@@ -375,9 +408,14 @@ export function Drawer() {
             <SquareTerminal size={13} /> Terminal here
           </button>
           {!live && (
-            <button className={`btn small${s.presence === 'interrupted' ? ' violet' : ' primary'}`} onClick={() => void api.resume(s.key)} disabled={!machine?.online}>
-              <RotateCcw size={13} /> Resume
-            </button>
+            <>
+              <button className={`btn small${s.presence === 'interrupted' ? ' violet' : ' primary'}`} onClick={() => void api.resume(s.key)} disabled={!machine?.online}>
+                <RotateCcw size={13} /> Resume
+              </button>
+              <button className="btn small" onClick={() => ui.open({ kind: 'resume', key: s.key })} disabled={!machine?.online} title="Resume with another model or effort">
+                Resume with…
+              </button>
+            </>
           )}
           <button className="btn small" onClick={() => ui.openChat(s.key)}>
             <Send size={13} /> Message

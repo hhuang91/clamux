@@ -583,3 +583,22 @@ kbd {
 .cache-ring .bar {
   transition: stroke-dashoffset 1s linear;
 }
+/* a session on a machine that is offline: a slashed circle, not just grey */
+[data-tone='offline'] {
+  --tone: var(--c-unknown);
+}
+.dot[data-tone='offline'] {
+  background: transparent;
+  border: 1.5px solid var(--tone);
+}
+.dot[data-tone='offline']::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -1.5px;
+  bottom: -1.5px;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--tone);
+  transform: rotate(45deg);
+}

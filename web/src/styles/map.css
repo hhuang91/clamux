@@ -675,3 +675,26 @@ button.lane-badge:hover {
 .session {
   scroll-margin: 70px 0;
 }
+
+/* reordering repos: a grip on the repo card, a line where it will land */
+.repo-grip {
+  display: inline-flex;
+  margin-left: -6px;
+  color: var(--text-3);
+  cursor: grab;
+  opacity: 0;
+  transition: opacity 0.12s;
+}
+.repo-node:hover .repo-grip,
+.repo-grip:focus-visible {
+  opacity: 1;
+}
+.repo-grip:active {
+  cursor: grabbing;
+}
+.repo-block.drop-before {
+  box-shadow: 0 -3px 0 0 var(--accent);
+}
+.repo-block.drop-after {
+  box-shadow: 0 3px 0 0 var(--accent);
+}

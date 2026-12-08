@@ -225,7 +225,7 @@ export interface SessionInfo {
   remote?: { bridgeSessionId?: string; url?: string };
   pendingNotice?: PendingNotice;
   subagentsActive?: number;
-  /** Its turn ended but a shell still runs in the background; Claude carries on when it finishes. */
+  /** Its turn ended but a background task still runs; Claude picks up again when it finishes. */
   background?: boolean;
   /** clamux hook events have been received for this session. */
   hooked?: boolean;
@@ -376,6 +376,8 @@ export interface HubSettings {
   hideHeadless: boolean;
   githubRefreshSec: number;
   repoPrefs: Record<string, RepoPrefs>;
+  /** Repo ids in the order the user arranged them on the map (others follow). */
+  repoOrder?: string[];
 }
 
 export const DEFAULT_SETTINGS: HubSettings = {

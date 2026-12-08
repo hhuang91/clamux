@@ -11,7 +11,7 @@ export function isHeadless(s: SessionView): boolean {
   return !!s.entrypoint && /^sdk|headless|print/i.test(s.entrypoint);
 }
 
-export type Tone = 'working' | 'waiting' | 'done' | 'idle' | 'cold' | 'interrupted' | 'ended' | 'unknown';
+export type Tone = 'working' | 'waiting' | 'done' | 'idle' | 'cold' | 'interrupted' | 'ended' | 'offline' | 'unknown';
 
 export type Attention = 'needs-you' | 'done' | 'cache' | 'interrupted' | 'forgotten';
 
@@ -54,19 +54,21 @@ export interface StatusInfo {
 }
 
 export function statusOf(s: SessionView, settings: HubSettings, now: number): StatusInfo {
-  if (s.machineOffline && s.presence === 'live') return { tone: 'unknown', label: 'Machine offline' };
+  if (s.machineOffline && s.presence === 'live') return { tone: 'offline', label: 'Machine offline: last known state' };
   if (s.presence === 'interrupted') return { tone: 'interrupted', label: 'Interrupted' };
   if (s.presence === 'ended') return { tone: 'ended', label: 'Ended' };
   switch (s.activity) {
     case 'working':
-      return { tone: 'working', label: s.background ? 'Background task running' : 'Working' };
+      return { tone: 'working', label: 'Working' };
     case 'waiting':
       return { tone: 'waiting', label: s.pendingNotice?.kind === 'question' ? 'Has a question' : 'Needs you' };
     case 'idle': {
+      // finished its turn; a background task it started may still run (and wake it later)
+      const bg = s.background ? ' · background task running' : '';
       const a = attentionOf(s, settings, now);
-      if (a === 'done') return { tone: 'done', label: 'Done' };
-      if (cacheLeftMs(s, now) <= 0) return { tone: 'cold', label: 'Idle · cache cold' };
-      return { tone: 'idle', label: 'Idle' };
+      if (a === 'done') return { tone: 'done', label: `Done${bg}` };
+      if (cacheLeftMs(s, now) <= 0) return { tone: 'cold', label: `Idle · cache cold${bg}` };
+      return { tone: 'idle', label: `Idle${bg}` };
     }
     default:
       return { tone: 'unknown', label: 'Running' };
@@ -101,6 +103,13 @@ export function sessionIssue(s: SessionView, issues: Record<string, Issue>): Ses
   const best = s.suggestions.find((x) => x.confidence >= 0.5);
   if (!best) return undefined;
   return { key: best, issue: issues[issueId(best)], confirmed: false, source: best.source };
+}
+
+/** The issue's page on GitHub (also for issues not fetched, from the repo id "host/owner/name"). */
+export function issueUrl(si: SessionIssue): string | undefined {
+  if (si.issue?.url) return si.issue.url;
+  const parts = si.key.repoId.split('/');
+  return parts.length === 3 && parts.every(Boolean) && !si.key.repoId.startsWith('local:') ? `https://${si.key.repoId}/issues/${si.key.number}` : undefined;
 }
 
 export function prForBranch(repoId: string | undefined, branch: string | undefined, prs: Record<string, PullRequest>): PullRequest | undefined {
@@ -238,7 +247,10 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
     for (const r of repos) {
       r.groups.sort((a, b) => Number(b.wt.isMain) - Number(a.wt.isMain) || Number(b.wt.exists) - Number(a.wt.exists) || a.wt.path.localeCompare(b.wt.path));
     }
-    repos.sort((a, b) => Number(b.live > 0) - Number(a.live > 0) || a.repo.name.localeCompare(b.repo.name));
+    // the order the user arranged first; the rest: repos with live sessions, then by name
+    const order = new Map((settings.repoOrder ?? []).map((id, i) => [id, i]));
+    const rank = (r: RepoGroup) => order.get(r.repo.id) ?? Number.MAX_SAFE_INTEGER;
+    repos.sort((a, b) => rank(a) - rank(b) || Number(b.live > 0) - Number(a.live > 0) || a.repo.name.localeCompare(b.repo.name));
     const folders: FolderGroup[] = [];
     for (const [k, b] of byFolder) {
       if (!b.visible.length) continue;

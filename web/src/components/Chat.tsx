@@ -106,7 +106,7 @@ function PlanCard({ text }: { text: string }) {
 }
 
 /** "the Claude session "web-1a" (title) on PC, …" -> "web-1a" */
-function senderName(from: string | undefined): { mine: boolean; label: string } {
+export function senderName(from: string | undefined): { mine: boolean; label: string } {
   if (!from || /^the user\b/i.test(from)) return { mine: true, label: 'You · via clamux' };
   const handle = /"([^"]+)"/.exec(from)?.[1];
   return { mine: false, label: handle ? `From ${handle}` : `From ${from.slice(0, 60)}` };
@@ -209,7 +209,9 @@ function ChatPanel({ s }: { s: SessionView }) {
   const [oldest, setOldest] = useState<number | undefined>(undefined);
   const [more, setMore] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
-  const [text, setText] = useState('');
+  // the unsent text lives in the store per session, so closing the chat or clicking away keeps it
+  const text = useStore((st) => st.drafts[s.key] ?? '');
+  const setText = (v: string) => ui.setDraft(s.key, v);
   const [sending, setSending] = useState(false);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
@@ -312,13 +314,25 @@ function ChatPanel({ s }: { s: SessionView }) {
   const send = async () => {
     const body = text.trim();
     if (!body || sending) return;
+    const key = s.key;
     setSending(true);
     stick.current = true;
-    const r = await api.message(s.key, body);
+    const r = await api.message(key, body);
     setSending(false);
-    if (r) setText('');
+    if (r) {
+      ui.setDraft(key, '');
+      if (inputRef.current) inputRef.current.style.height = 'auto';
+    }
     inputRef.current?.focus();
   };
+
+  // a draft from earlier gets its full height back
+  useLayoutEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    if (el.value) el.style.height = `${Math.min(200, el.scrollHeight)}px`;
+  }, [s.key]);
 
   let lastDay = '';
   return (

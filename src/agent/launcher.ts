@@ -57,8 +57,23 @@ export interface ClaudeCommand {
   /** start a new session with this id */
   sessionId?: string;
   name?: string;
+  /** claude --model (an alias such as opus, or a full model name) */
+  model?: string;
+  /** claude --effort */
+  effort?: string;
   /** file holding the first prompt */
   promptFile?: string;
+}
+
+export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
+
+/** A model name or alias safe to pass on (letters, digits, . - _ and a [1m]-style suffix). */
+export function sanitizeModel(v: unknown): string | undefined {
+  return typeof v === 'string' && /^[A-Za-z0-9][\w.-]{0,63}(\[\w{1,8}\])?$/.test(v.trim()) ? v.trim() : undefined;
+}
+
+export function sanitizeEffort(v: unknown): string | undefined {
+  return typeof v === 'string' && (EFFORTS as readonly string[]).includes(v) ? v : undefined;
 }
 
 function claudeArgsPs(c: ClaudeCommand, legacyPs: boolean): string {
@@ -66,6 +81,8 @@ function claudeArgsPs(c: ClaudeCommand, legacyPs: boolean): string {
   if (c.resume) parts.push('--resume', psQuote(c.resume));
   if (c.sessionId) parts.push('--session-id', psQuote(c.sessionId));
   if (c.name) parts.push('--name', psQuote(c.name));
+  if (c.model) parts.push('--model', psQuote(c.model));
+  if (c.effort) parts.push('--effort', psQuote(c.effort));
   if (c.promptFile) {
     // Windows PowerShell 5.1 mangles embedded double quotes when calling native programs.
     parts.push(legacyPs ? `((Get-Content -Raw -LiteralPath ${psQuote(c.promptFile)}) -replace '"', [char]0x201D)` : `(Get-Content -Raw -LiteralPath ${psQuote(c.promptFile)})`);
@@ -78,6 +95,8 @@ function claudeArgsSh(c: ClaudeCommand): string {
   if (c.resume) parts.push('--resume', shQuote(c.resume));
   if (c.sessionId) parts.push('--session-id', shQuote(c.sessionId));
   if (c.name) parts.push('--name', shQuote(c.name));
+  if (c.model) parts.push('--model', shQuote(c.model));
+  if (c.effort) parts.push('--effort', shQuote(c.effort));
   if (c.promptFile) parts.push(`"$(cat ${shQuote(c.promptFile)})"`);
   return parts.join(' ');
 }

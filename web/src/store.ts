@@ -33,6 +33,7 @@ export type Dialog =
   | { kind: 'new-session'; preset?: NewSessionPreset }
   | { kind: 'connect'; from: string; to?: string }
   | { kind: 'link-issue'; key: string }
+  | { kind: 'resume'; key: string }
   | { kind: 'add-machine' }
   | { kind: 'settings' }
   | null;
@@ -86,6 +87,10 @@ export interface Store extends Records {
   issueFilters: Record<string, IssueFilter>;
   /** Which session the chat window shows. */
   chatWith?: string;
+  /** Unsent chat text per session (kept when the chat closes, and across reloads). */
+  drafts: Record<string, string>;
+  /** There is an earlier place in this tab to go back to. */
+  canGoBack: boolean;
   now: number;
 }
 
@@ -144,8 +149,26 @@ export const useStore = create<Store>(() => ({
   collapsedLanes: saved.collapsedLanes ?? {},
   collapsedIssueRepos: saved.collapsedIssueRepos ?? {},
   issueFilters: {},
+  drafts: loadDrafts(),
+  canGoBack: false,
   now: Date.now(),
 }));
+
+function loadDrafts(): Record<string, string> {
+  try {
+    const d = JSON.parse(localStorage.getItem('clamux.drafts') ?? '{}') as Record<string, unknown>;
+    return Object.fromEntries(Object.entries(d).filter((e): e is [string, string] => typeof e[1] === 'string' && !!e[1]));
+  } catch {
+    return {};
+  }
+}
+
+let draftTimer: ReturnType<typeof setTimeout> | undefined;
+useStore.subscribe((s, prev) => {
+  if (s.drafts === prev.drafts) return;
+  clearTimeout(draftTimer);
+  draftTimer = setTimeout(() => localStorage.setItem('clamux.drafts', JSON.stringify(useStore.getState().drafts)), 300);
+});
 
 useStore.subscribe((s, prev) => {
   if (
@@ -251,6 +274,13 @@ export const ui = {
   toggleIssueRepo: (repoId: string) => useStore.setState((s) => ({ collapsedIssueRepos: { ...s.collapsedIssueRepos, [repoId]: !s.collapsedIssueRepos[repoId] } })),
   setIssueFilter: (repoId: string, patch: IssueFilter) => useStore.setState((s) => ({ issueFilters: { ...s.issueFilters, [repoId]: { ...s.issueFilters[repoId], ...patch } } })),
   openChat: (key: string) => useStore.setState({ chatWith: key }),
+  setDraft: (key: string, text: string) =>
+    useStore.setState((s) => {
+      const drafts = { ...s.drafts };
+      if (text) drafts[key] = text;
+      else delete drafts[key];
+      return { drafts };
+    }),
   closeChat: () => useStore.setState({ chatWith: undefined }),
 };
 
@@ -278,6 +308,16 @@ function applyHash(h: ReturnType<typeof readHash>, initialLoad: boolean): void {
 applyHash(readHash(), true);
 window.addEventListener('hashchange', () => applyHash(readHash(), false));
 
+// Each place (view, open session, issues repo, chat) is a history entry, so Back returns to where
+// you were. history.state.clamux numbers the entries this tab made, to know when Back stays in clamux.
+let navIndex = (history.state as { clamux?: number } | null)?.clamux ?? 0;
+useStore.setState({ canGoBack: navIndex > 0 });
+window.addEventListener('popstate', (e) => {
+  navIndex = (e.state as { clamux?: number } | null)?.clamux ?? 0;
+  useStore.setState({ canGoBack: navIndex > 0 });
+  applyHash(readHash(), false);
+});
+
 useStore.subscribe((s, prev) => {
   if (s.view === prev.view && s.selected === prev.selected && s.issuesRepo === prev.issuesRepo && s.chatWith === prev.chatWith) return;
   const parts: string[] = [s.view];
@@ -285,5 +325,8 @@ useStore.subscribe((s, prev) => {
   if (s.view === 'issues' && s.issuesRepo) parts.push(`repo=${encodeURIComponent(s.issuesRepo)}`);
   if (s.chatWith) parts.push(`chat=${encodeURIComponent(s.chatWith)}`);
   const hash = `#${parts.join('&')}`;
-  if (location.hash !== hash) history.replaceState(null, '', hash);
+  if (location.hash === hash) return;
+  navIndex++;
+  history.pushState({ clamux: navIndex }, '', hash);
+  useStore.setState({ canGoBack: true });
 });

@@ -29,6 +29,9 @@ export interface StartParams {
   cwd?: string;
   subpath?: string;
   worktree?: { repoId: string; path: string; branch: string; base?: string; createBranch: boolean };
+  /** claude --model / --effort (empty: Claude Code's defaults) */
+  model?: string;
+  effort?: string;
   /** existing worktree: switch it to another branch (or a new one) before starting */
   worktreeId?: string;
   checkout?: { branch: string; create: boolean; base?: string };
@@ -41,7 +44,7 @@ export interface StartParams {
 export const api = {
   ack: (key: string) => socket.call('session.ack', { key }).catch(() => undefined),
   terminal: (key: string) => act('session.terminal', { key }, 'Opened a terminal in the session folder'),
-  resume: (key: string, force = false) => act<{ cwd: string }>('session.resume', { key, force }, 'Resuming in a new terminal'),
+  resume: (key: string, opts: { force?: boolean; model?: string; effort?: string } = {}) => act<{ cwd: string }>('session.resume', { key, ...opts }, 'Resuming in a new terminal'),
   forget: (key: string) => act('session.forget', { key }),
   meta: (key: string, patch: Partial<SessionMeta>) => act('session.meta', { key, patch }),
   conversation: (key: string, opts: { limit?: number; before?: number } = {}) => socket.call<ConversationPage>('session.conversation', { key, limit: opts.limit ?? 80, ...(opts.before !== undefined ? { before: opts.before } : {}) }),

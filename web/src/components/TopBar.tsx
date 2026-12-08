@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { CircleDot, History, Moon, Network, PanelLeft, Plus, Search, Settings, Sun } from 'lucide-react';
+import { ArrowLeft, CircleDot, History, Moon, Network, PanelLeft, Plus, Search, Settings, Sun } from 'lucide-react';
 import { api } from '../api';
 import { useStore, ui, type View } from '../store';
 import type { Attention } from '../lib/model';
@@ -7,9 +7,10 @@ import type { SessionView } from '@shared/types';
 import { BrandMark, StatusDot } from './ui';
 
 export function TopBar({ attention, theme }: { attention: Record<Attention, SessionView[]>; theme: 'light' | 'dark' }) {
-  const { view, connected, hub, working, openIssues, railOpen } = useStore(
+  const { view, connected, hub, working, openIssues, railOpen, canGoBack } = useStore(
     useShallow((s) => ({
       view: s.view,
+      canGoBack: s.canGoBack,
       connected: s.connected,
       hub: s.hub,
       railOpen: s.railOpen,
@@ -33,6 +34,9 @@ export function TopBar({ attention, theme }: { attention: Record<Attention, Sess
       </div>
       <button className={`icon-btn${railOpen ? ' active' : ''}`} title="Toggle the attention list ( [ )" onClick={ui.toggleRail}>
         <PanelLeft size={16} />
+      </button>
+      <button className="icon-btn" title="Back to where you were (Alt+←)" onClick={() => history.back()} disabled={!canGoBack}>
+        <ArrowLeft size={16} />
       </button>
       <nav className="seg" aria-label="Views">
         {tabs.map((t) => (

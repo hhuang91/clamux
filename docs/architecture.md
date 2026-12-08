@@ -47,8 +47,10 @@ question hook) / **idle**.
   refs, branch names, worktree folder names, prompt mentions; numbers with 6+ digits are dates),
   routes messages (`resolveTarget`: handle, key, session id, peer name), batches UI patches
   (60 ms), raises transition events (needs-you / done / interrupted).
-- `github.ts`: `gh issue list` / `gh pr list` per repo (issues with labels, assignees and
-  milestone), refreshed every 3 min, single lookups for referenced closed issues.
+- `github.ts`: open issues (labels, assignees, milestone) and PRs per repo from GitHub's GraphQL
+  API, one request per repo every 3 min, plus single lookups for referenced closed issues. The
+  token comes from `gh auth token` (asked again when GitHub rejects it): running `gh` for every
+  refresh made Windows flash a terminal window now and then, even with the process hidden.
 - `store.ts`: `~/.clamux/hub.json` + per-machine caches so offline machines still show.
 - `server.ts`: static UI, `/clamux.mjs` (the helper for other machines), WS `/ws` (UI) and WS
   `/agent` (token).

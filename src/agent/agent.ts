@@ -17,7 +17,7 @@ import { JsonStore } from '../util/jsonFile.js';
 import { logger } from '../util/log.js';
 import { git, normPath, pathKey, RepoScanner, type DirMemory } from './git.js';
 import { HookIngest, type HookEnvelope } from './hooks.js';
-import { assertUuid, Launcher, logLaunch, sanitizeName, writePromptFile } from './launcher.js';
+import { assertUuid, Launcher, logLaunch, sanitizeEffort, sanitizeModel, sanitizeName, writePromptFile } from './launcher.js';
 import { Mailbox } from './mailbox.js';
 import { previewFile } from './artifacts.js';
 import { bundledPluginVersion, readPluginInstall, type PluginInstall } from './pluginState.js';
@@ -53,9 +53,10 @@ export interface AgentOptions {
 export function mapStatus(status: string | undefined): SessionActivity {
   switch (status) {
     case 'busy':
-    // the turn ended but a shell still runs (a background task): Claude carries on by itself when it finishes
-    case 'shell':
       return 'working';
+    // the turn is over and only a background task still runs: finished, as far as the user is
+    // concerned (Claude picks up again by itself when the task ends; the session shows a note)
+    case 'shell':
     case 'idle':
       return 'idle';
     case 'waiting':
@@ -570,7 +571,7 @@ export class Agent extends EventEmitter {
         const candidates = [typeof p.cwd === 'string' && p.cwd ? this.knownDir(p.cwd) : undefined, s?.cwd, s?.originCwd, wt?.path];
         const cwd = candidates.find((d) => !!d && existsSync(d)) ?? os.homedir();
         const title = String(p.title ?? s?.agentName ?? s?.aiTitle ?? baseName(cwd));
-        const cmd = await this.launcher.open(cwd, `↻ ${title}`, { resume: id });
+        const cmd = await this.launcher.open(cwd, `↻ ${title}`, { resume: id, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort) });
         logLaunch('resume', cmd);
         if (this.memory.data.forgotten[id]) delete this.memory.data.forgotten[id];
         return { ok: true, cwd };
@@ -582,7 +583,7 @@ export class Agent extends EventEmitter {
         const prompt = typeof p.prompt === 'string' && p.prompt.trim() ? p.prompt : undefined;
         const promptFile = prompt ? writePromptFile(id, this.launcher.preparePrompt(prompt)) : undefined;
         const name = sanitizeName(typeof p.name === 'string' ? p.name : undefined);
-        const cmd = await this.launcher.open(cwd, String(p.title ?? name ?? baseName(cwd)), { sessionId: id, name, promptFile });
+        const cmd = await this.launcher.open(cwd, String(p.title ?? name ?? baseName(cwd)), { sessionId: id, name, promptFile, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort) });
         logLaunch('new session', cmd);
         return { ok: true, sessionId: id, key: `${this.machine.id}|${id}` };
       }

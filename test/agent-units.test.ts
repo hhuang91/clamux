@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import type { ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
-import { assertUuid, cleanEnv, humanCommand, sanitizeName } from '../src/agent/launcher.js';
+import { assertUuid, cleanEnv, humanCommand, sanitizeEffort, sanitizeModel, sanitizeName } from '../src/agent/launcher.js';
 import { Mailbox } from '../src/agent/mailbox.js';
 import { mapStatus } from '../src/agent/agent.js';
 
@@ -26,8 +26,8 @@ const S = '5e55a0d0-1111-4222-8333-444455556666';
 describe('registry status', () => {
   it('never reads an unknown status as "needs you"', () => {
     expect(mapStatus('busy')).toBe('working');
-    // a background task still runs after the turn ended
-    expect(mapStatus('shell')).toBe('working');
+    // the turn ended; only a background task still runs
+    expect(mapStatus('shell')).toBe('idle');
     expect(mapStatus('idle')).toBe('idle');
     expect(mapStatus('waiting')).toBe('waiting');
     expect(mapStatus(undefined)).toBe('unknown');
@@ -60,6 +60,14 @@ describe('launcher helpers', () => {
   it('shows a resume command for each platform', () => {
     expect(humanCommand('win32', 'C:\\dev\\x', { resume: S })).toBe(`cd "C:\\\\dev\\\\x"; claude --resume '${S}'`);
     expect(humanCommand('linux', "/home/me/it's", { resume: S })).toBe(`cd '/home/me/it'\\''s' && claude --resume '${S}'`);
+  });
+  it('passes a model and effort only when they are safe', () => {
+    expect(humanCommand('win32', 'C:\\w', { resume: S, model: 'sonnet', effort: 'high' })).toBe(`cd "C:\\\\w"; claude --resume '${S}' --model 'sonnet' --effort 'high'`);
+    expect(sanitizeModel('claude-opus-5-5[1m]')).toBe('claude-opus-5-5[1m]');
+    expect(sanitizeModel(' opus ')).toBe('opus');
+    for (const bad of ['--dangerously-skip-permissions', 'opus; rm -rf ~', "o'pus", '', 'x'.repeat(80), 42]) expect(sanitizeModel(bad)).toBeUndefined();
+    expect(sanitizeEffort('max')).toBe('max');
+    expect(sanitizeEffort('ultra')).toBeUndefined();
   });
 });
 

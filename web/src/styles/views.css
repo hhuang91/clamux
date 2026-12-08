@@ -995,3 +995,38 @@ button.chip.outline {
   gap: 6px;
   margin: 4px 0 8px;
 }
+
+/* details panel: messages that came in through clamux */
+.msg.via .via-who {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  margin-bottom: 2px;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--text-3);
+}
+.msg.peer {
+  align-self: flex-start;
+  max-width: 88%;
+  padding: 8px 11px;
+  border-radius: 12px 12px 12px 4px;
+  background: color-mix(in srgb, var(--c-link) 9%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--c-link) 28%, transparent);
+  white-space: pre-wrap;
+}
+.msg.user.via {
+  white-space: pre-wrap;
+}
+.msg.plan-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.msg.plan-link:hover {
+  border-color: var(--accent);
+}

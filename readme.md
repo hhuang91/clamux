@@ -37,16 +37,19 @@ You keep using `claude` in your terminals exactly as before. clamux watches them
   and paged back to the first prompt (your prompts, Claude's replies, tool runs folded into
   one line, files and plans it shared, messages from you and other sessions). What you type
   reaches the session as a clamux message, waking it if it is idle (needs the plugin). A
-  message still in the queue can be cancelled, and the window says why a session is not
-  listening and what fixes it.
+  message still in the queue can be cancelled, unsent text is kept per session, and the window
+  says why a session is not listening and what fixes it.
 - **Artifacts**: files Claude sends you, documents and images it writes, pages it publishes on
   claude.ai and plans it proposes are collected per session, with thumbnails, a preview in the
   browser (images, Markdown, text), and **Open** with the default app on the machine the file
   is on. They also appear in the chat at the point where they were made.
 - **Actions**: open a terminal in the session's folder, resume a session in the right folder,
   start a session (in a new worktree for an issue, or in an existing worktree on its branch, a
-  new branch or another one; named so other sessions can find it), open the folder, open in VS
-  Code. A branch checked out in another worktree is refused up front, with the reason.
+  new branch or another one; with the model and effort you pick; named so other sessions can
+  find it), open the folder, open in VS Code. A branch checked out in another worktree is
+  refused up front, with the reason.
+- **Getting around**: issue badges open the issue on GitHub, Back (top bar, Alt+←) returns to
+  where you were, and repos on the map can be arranged by dragging their grip.
 - **Session-to-session messaging** (with the plugin): connect two sessions from the UI and
   they get introduced; sessions message each other with `clamux-msg send <handle> "…"`, across
   machines, and idle sessions wake up to read it.
@@ -138,7 +141,7 @@ attention queue · `n` new session · `[` toggle the side panel · `Esc` close.
 | artifacts: files sent to you, documents written, claude.ai pages, plans | the same transcripts (`SendUserFile`, `Write`, `ExitPlanMode`, links in replies) |
 | permission prompts, turn ends, clean exits | plugin hooks → `127.0.0.1:7371` |
 | repos, worktrees, branches, dirty / ahead / behind | `git` |
-| issues, PRs | `gh` on the hub machine |
+| issues, PRs | GitHub's GraphQL API, signed in with your `gh` login (gh only hands over the token) |
 | your labels, issue links, "seen", links between sessions, settings | `~/.clamux/hub.json` |
 
 Everything is read-only towards Claude Code. Transcript and registry formats are internal to

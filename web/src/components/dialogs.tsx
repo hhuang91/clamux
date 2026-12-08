@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { AlertTriangle, CircleDot, Link2, MonitorUp, Play, Send, Settings } from 'lucide-react';
+import { AlertTriangle, CircleDot, Link2, MonitorUp, Play, RotateCcw, Send, Settings } from 'lucide-react';
 import type { BranchList } from '@shared/protocol';
 import type { SessionView, WorktreeInfo } from '@shared/types';
 import { DEFAULT_BRANCH_TEMPLATE, expandTemplate, slugify } from '@shared/issues';
@@ -25,6 +25,14 @@ function inferPathTemplate(wts: WorktreeInfo[], mainPath: string | undefined): s
   if (best) return joinPath(best[0], '{name}');
   if (!mainPath) return '';
   return joinPath(dirName(mainPath), `${baseName(mainPath)}-worktrees`, '{name}');
+}
+
+function lastLaunch(): { model?: string; effort?: string } {
+  try {
+    return JSON.parse(localStorage.getItem('clamux.launch') ?? '{}') as { model?: string; effort?: string };
+  } catch {
+    return {};
+  }
 }
 
 export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
@@ -64,6 +72,9 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
   const [branch, setBranch] = useState('');
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
+  // model and effort start from what was picked last time
+  const [model, setModel] = useState(() => lastLaunch().model ?? '');
+  const [effort, setEffort] = useState(() => lastLaunch().effort ?? '');
   const [prompt, setPrompt] = useState('');
   const [base, setBase] = useState('');
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -147,7 +158,9 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
 
   const submit = async () => {
     if (!machineId) return;
-    const p: StartParams = { machineId, name: name.trim() || undefined, prompt: prompt.trim() || undefined, issue: issueNum && repoId ? { repoId, number: issueNum } : undefined };
+    const p: StartParams = { machineId, name: name.trim() || undefined, prompt: prompt.trim() || undefined, issue: issueNum && repoId ? { repoId, number: issueNum } : undefined, model: model.trim() || undefined, effort: effort || undefined };
+    if (p.model && !MODEL_RE.test(p.model)) return toast({ level: 'error', title: 'That does not look like a model name', body: 'Use an alias such as opus or sonnet, or a full model name.' });
+    localStorage.setItem('clamux.launch', JSON.stringify({ model: p.model, effort: p.effort }));
     if (mode === 'existing') {
       if (!wt) return toast({ level: 'error', title: 'Pick a worktree' });
       p.cwd = cwdPreview;
@@ -371,6 +384,7 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
       <Field label="Session name (optional)" hint="Shown everywhere, including to other sessions (claude --name).">
         <input className="input" value={name} onChange={(e) => (touch('name'), setName(e.target.value))} placeholder="e.g. #42 login fix" />
       </Field>
+      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} />
       <Field label="First prompt (optional)">
         <textarea className="textarea" value={prompt} onChange={(e) => (touch('prompt'), setPrompt(e.target.value))} placeholder="What should Claude do? Leave empty to just open the session." />
       </Field>
@@ -610,6 +624,16 @@ export function SettingsDialog() {
       <label className="row">
         <Toggle on={settings.hideHeadless} onChange={(v) => void api.settings({ hideHeadless: v })} /> Hide headless sessions (claude -p, SDK)
       </label>
+      <div className="row">
+        <span className="hint" style={{ flex: 1 }}>
+          Repo order on the map: {settings.repoOrder?.length ? 'as you arranged it (drag a repo by the grip next to its name)' : 'repos with live sessions first, then by name. Drag a repo by the grip next to its name to arrange them.'}
+        </span>
+        {settings.repoOrder?.length ? (
+          <button className="btn small" onClick={() => void api.settings({ repoOrder: null as unknown as undefined })}>
+            Reset order
+          </button>
+        ) : null}
+      </div>
       <div>
         <span className="label">Machines</span>
         {Object.values(machines).map((m) => (
@@ -653,6 +677,79 @@ export function SettingsDialog() {
   );
 }
 
+// ───────────────────────────── resume with model / effort ─────────────────────────────
+
+/** A model alias or name that is safe to pass to claude --model. */
+const MODEL_RE = /^[A-Za-z0-9][\w.-]{0,63}(\[\w{1,8}\])?$/;
+
+/** Model and effort for claude --model / --effort (empty: Claude Code's defaults). */
+function LaunchOptions({ model, effort, onModel, onEffort, lastModel }: { model: string; effort: string; onModel: (v: string) => void; onEffort: (v: string) => void; lastModel?: string }) {
+  return (
+    <div className="field-row">
+      <Field label="Model" hint={`An alias (opus, sonnet, fable, haiku) or a full model name. Empty: Claude Code's default${lastModel ? `; it last used ${lastModel}` : ''}.`}>
+        <input className="input mono" list="model-options" value={model} onChange={(e) => onModel(e.target.value)} placeholder="default" />
+        <datalist id="model-options">
+          {['opus', 'sonnet', 'fable', 'haiku'].map((m) => (
+            <option key={m} value={m} />
+          ))}
+        </datalist>
+      </Field>
+      <Field label="Effort">
+        <select className="select" value={effort} onChange={(e) => onEffort(e.target.value)}>
+          <option value="">Default</option>
+          {['low', 'medium', 'high', 'xhigh', 'max'].map((x) => (
+            <option key={x} value={x}>
+              {x}
+            </option>
+          ))}
+        </select>
+      </Field>
+    </div>
+  );
+}
+
+function ResumeDialog({ sessionKey }: { sessionKey: string }) {
+  const s = useStore((st) => st.sessions[sessionKey]);
+  const machine = useStore((st) => (s ? st.machines[s.machineId] : undefined));
+  const [model, setModel] = useState('');
+  const [effort, setEffort] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!s) return null;
+  const submit = async () => {
+    const m = model.trim();
+    if (m && !MODEL_RE.test(m)) return toast({ level: 'error', title: 'That does not look like a model name', body: 'Use an alias such as opus or sonnet, or a full model name.' });
+    setBusy(true);
+    const r = await api.resume(s.key, { model: m || undefined, effort: effort || undefined });
+    setBusy(false);
+    if (r) ui.close();
+  };
+  return (
+    <Modal
+      title="Resume with…"
+      icon={<RotateCcw size={17} color="var(--accent)" />}
+      onClose={ui.close}
+      footer={
+        <>
+          <span className="hint ellipsis" title={s.cwd} style={{ flex: 1 }}>
+            Opens a terminal in {s.cwd}
+          </span>
+          <button className="btn" onClick={ui.close}>
+            Cancel
+          </button>
+          <button className="btn primary" onClick={() => void submit()} disabled={busy || !machine?.online}>
+            <RotateCcw size={13} /> Resume
+          </button>
+        </>
+      }
+    >
+      <p className="hint" style={{ marginTop: 0 }}>
+        <b>{titleOf(s)}</b> on {machine?.label ?? 'its machine'}: the conversation continues in a new terminal (claude --resume) with the model and effort you pick here.
+      </p>
+      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} lastModel={s.model} />
+    </Modal>
+  );
+}
+
 export function Dialogs() {
   const dialog = useStore((s) => s.dialog) as Dialog;
   if (!dialog) return null;
@@ -663,6 +760,8 @@ export function Dialogs() {
       return <ConnectDialog from={dialog.from} to={dialog.to} />;
     case 'link-issue':
       return <LinkIssueDialog sessionKey={dialog.key} />;
+    case 'resume':
+      return <ResumeDialog sessionKey={dialog.key} />;
     case 'add-machine':
       return <AddMachineDialog />;
     case 'settings':
