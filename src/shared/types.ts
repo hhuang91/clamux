@@ -225,6 +225,8 @@ export interface SessionInfo {
   remote?: { bridgeSessionId?: string; url?: string };
   pendingNotice?: PendingNotice;
   subagentsActive?: number;
+  /** Its turn ended but a shell still runs in the background; Claude carries on when it finishes. */
+  background?: boolean;
   /** clamux hook events have been received for this session. */
   hooked?: boolean;
   /** The session can receive clamux messages right now (its mailbox hook is listening). */

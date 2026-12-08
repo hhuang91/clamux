@@ -59,7 +59,7 @@ export function statusOf(s: SessionView, settings: HubSettings, now: number): St
   if (s.presence === 'ended') return { tone: 'ended', label: 'Ended' };
   switch (s.activity) {
     case 'working':
-      return { tone: 'working', label: 'Working' };
+      return { tone: 'working', label: s.background ? 'Background task running' : 'Working' };
     case 'waiting':
       return { tone: 'waiting', label: s.pendingNotice?.kind === 'question' ? 'Has a question' : 'Needs you' };
     case 'idle': {

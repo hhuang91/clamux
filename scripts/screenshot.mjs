@@ -1,6 +1,6 @@
 // Screenshot the clamux UI with headless Edge / Chrome over the DevTools protocol.
 //   node scripts/screenshot.mjs --url "http://127.0.0.1:7370/#map" --out shot.png
-//     [--width 1720] [--height 1080] [--wait 5000] [--dark | --light] [--js "<snippet run before the shot>"]
+//     [--width 1720] [--height 1080] [--wait 5000] [--dark | --light] [--focus] [--js "<snippet run before the shot>"]
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -66,6 +66,8 @@ try {
   });
   await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
+  // headless pages are unfocused unless told otherwise (matters for "looking at it counts as seen")
+  if (args.focus) await send('Emulation.setFocusEmulationEnabled', { enabled: true });
   if (args.dark) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
   if (args.light) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
   await send('Page.navigate', { url: args.url });
@@ -73,6 +75,7 @@ try {
   if (typeof args.js === 'string') {
     const r = await send('Runtime.evaluate', { expression: args.js, awaitPromise: true, returnByValue: true });
     if (r.result?.exceptionDetails) console.error('js error:', r.result.exceptionDetails.text);
+    else if (r.result?.result?.value !== undefined) console.log('js result:', JSON.stringify(r.result.result.value));
     await sleep(800);
   }
   const shot = await send('Page.captureScreenshot', { format: 'png' });

@@ -49,16 +49,22 @@ export interface AgentOptions {
   label?: string;
 }
 
-function mapStatus(status: string | undefined): SessionActivity {
+/** Claude Code's registry status → activity. */
+export function mapStatus(status: string | undefined): SessionActivity {
   switch (status) {
     case 'busy':
+    // the turn ended but a shell still runs (a background task): Claude carries on by itself when it finishes
+    case 'shell':
       return 'working';
     case 'idle':
       return 'idle';
-    case undefined:
-      return 'unknown';
+    case 'waiting':
+    case 'blocked':
+      return 'waiting';
     default:
-      return 'waiting'; // 'waiting', 'blocked', ...
+      // missing, or a status this clamux does not know yet: decided from hook events instead,
+      // never "needs you" by guess (permission prompts and questions also arrive as hooks)
+      return 'unknown';
   }
 }
 
@@ -367,6 +373,7 @@ export class Agent extends EventEmitter {
       remote: bridge || remoteUrl ? { bridgeSessionId: bridge, url: remoteUrl } : undefined,
       pendingNotice: noticeFresh && presence === 'live' ? notice : undefined,
       subagentsActive: this.transcripts.subagentsActive(sessionId) || undefined,
+      background: live?.status === 'shell' || undefined,
       hooked: h || this.memory.data.plugin[sessionId] ? true : undefined,
       mailbox: this.mailbox.hasWaiter(sessionId) || undefined,
       plugin: live ? this.pluginFor(sessionId, live.startedAt, h?.pluginVersion) : undefined,

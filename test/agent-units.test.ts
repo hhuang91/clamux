@@ -3,6 +3,7 @@ import type { ServerResponse } from 'node:http';
 import { describe, expect, it } from 'vitest';
 import { assertUuid, cleanEnv, humanCommand, sanitizeName } from '../src/agent/launcher.js';
 import { Mailbox } from '../src/agent/mailbox.js';
+import { mapStatus } from '../src/agent/agent.js';
 
 class FakeRes extends EventEmitter {
   status = 0;
@@ -21,6 +22,18 @@ class FakeRes extends EventEmitter {
 }
 const res = () => new FakeRes() as unknown as ServerResponse & FakeRes;
 const S = '5e55a0d0-1111-4222-8333-444455556666';
+
+describe('registry status', () => {
+  it('never reads an unknown status as "needs you"', () => {
+    expect(mapStatus('busy')).toBe('working');
+    // a background task still runs after the turn ended
+    expect(mapStatus('shell')).toBe('working');
+    expect(mapStatus('idle')).toBe('idle');
+    expect(mapStatus('waiting')).toBe('waiting');
+    expect(mapStatus(undefined)).toBe('unknown');
+    expect(mapStatus('some-future-status')).toBe('unknown');
+  });
+});
 
 describe('launcher helpers', () => {
   it('only accepts real session ids', () => {
