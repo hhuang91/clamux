@@ -10,8 +10,8 @@
 import { EventEmitter } from 'node:events';
 import { promises as fsp, watch, existsSync, type FSWatcher } from 'node:fs';
 import path from 'node:path';
-import { applyEntry, emptyMeta, parseLines, toConversation, type TranscriptMeta } from './transcriptParse.js';
-import type { ConversationItem } from '../shared/protocol.js';
+import { applyEntry, conversationItems, emptyMeta, parseLines, type TranscriptMeta } from './transcriptParse.js';
+import type { ConversationPage } from '../shared/protocol.js';
 import { JsonStore } from '../util/jsonFile.js';
 import { logger } from '../util/log.js';
 
@@ -22,7 +22,7 @@ const TAIL_BYTES = 384 * 1024;
 const TAIL_BYTES_MAX = 3 * 1024 * 1024;
 const MAX_INCREMENT = 6 * 1024 * 1024;
 const SUBAGENT_ACTIVE_MS = 90_000;
-const CACHE_VERSION = 4;
+const CACHE_VERSION = 5;
 
 export interface TranscriptFile {
   path: string;
@@ -50,6 +50,35 @@ async function readRange(file: string, start: number, length: number): Promise<B
   } finally {
     await fh.close();
   }
+}
+
+const PAGE_CHUNK = 2 * 1024 * 1024;
+/** How far back one conversation page may read before it returns what it has. */
+const PAGE_SCAN = 32 * 1024 * 1024;
+
+interface Located {
+  entry: Record<string, unknown>;
+  /** byte offset of the line */
+  pos: number;
+}
+
+/** Parse the complete lines of buf from `from` on; `base` is buf's offset in the file. */
+function locatedLines(buf: Buffer, from: number, base: number): Located[] {
+  const out: Located[] = [];
+  let i = from;
+  while (i < buf.length) {
+    let nl = buf.indexOf(0x0a, i);
+    if (nl < 0) nl = buf.length;
+    if (nl > i && buf[i] === 0x7b /* { */) {
+      try {
+        out.push({ entry: JSON.parse(buf.toString('utf8', i, nl)) as Record<string, unknown>, pos: base + i });
+      } catch {
+        /* partial or corrupt line */
+      }
+    }
+    i = nl + 1;
+  }
+  return out;
 }
 
 /** Parse a buffer that may start and/or end mid-line. */
@@ -183,14 +212,48 @@ export class TranscriptIndex extends EventEmitter {
     return n;
   }
 
-  async conversation(sessionId: string, limit = 80): Promise<ConversationItem[]> {
+  /**
+   * The newest `limit` conversation items, or the `limit` items before byte offset `before`
+   * (a page's `start`). Reads backwards in chunks until it has enough, so very long
+   * transcripts (big tool outputs) still page all the way back.
+   */
+  async conversation(sessionId: string, opts: { limit?: number; before?: number } = {}): Promise<ConversationPage> {
     const f = this.bySession(sessionId);
-    if (!f) return [];
-    const stat = await fsp.stat(f.path);
-    const want = Math.min(stat.size, 2 * 1024 * 1024);
-    const buf = await readRange(f.path, stat.size - want, want);
-    const entries = linesOf(buf, stat.size > want, true);
-    return toConversation(entries, limit);
+    if (!f) return { items: [], start: 0, more: false };
+    const size = (await fsp.stat(f.path)).size;
+    const end = typeof opts.before === 'number' && Number.isFinite(opts.before) ? Math.max(0, Math.min(Math.floor(opts.before), size)) : size;
+    const limit = Math.max(1, Math.min(Math.floor(opts.limit ?? 80), 500));
+    let cut = end; // a line start: every line in [cut, end) has been read
+    let chunk = PAGE_CHUNK;
+    let located: Located[] = [];
+    while (cut > 0 && end - cut < PAGE_SCAN) {
+      const readStart = Math.max(0, cut - chunk);
+      const buf = await readRange(f.path, readStart, cut - readStart);
+      let lineStart = 0;
+      if (readStart > 0) {
+        // the first line that starts inside this chunk (the newline at its very end only
+        // closes the line before `cut`)
+        const nl = buf.indexOf(0x0a);
+        if (nl < 0 || nl >= buf.length - 1) {
+          // one line longer than the chunk (a huge tool result): read further back
+          if (chunk >= PAGE_SCAN) break;
+          chunk *= 2;
+          continue;
+        }
+        lineStart = nl + 1;
+      }
+      located = [...locatedLines(buf, lineStart, readStart), ...located];
+      cut = readStart + lineStart;
+      chunk = PAGE_CHUNK;
+      if (conversationItems(located.map((l) => l.entry)).items.length >= limit) break;
+    }
+    const { items, entryOf } = conversationItems(located.map((l) => l.entry));
+    for (let i = 0; i < items.length; i++) items[i]!.pos = located[entryOf[i]!]!.pos;
+    if (items.length <= limit) return { items, start: cut, more: cut > 0 };
+    // keep the newest `limit`, starting on an entry boundary (one entry can make several items)
+    const first = entryOf[items.length - limit]!;
+    const from = entryOf.indexOf(first);
+    return { items: items.slice(from), start: located[first]!.pos, more: true };
   }
 
   private startWatching(): void {

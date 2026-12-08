@@ -53,8 +53,8 @@ export function BrandMark() {
   return (
     <svg className="brand-mark" viewBox="0 0 32 32" aria-hidden>
       <rect width="32" height="32" rx="8" fill="var(--accent)" />
-      <path d="M8 10h6l4 6-4 6H8m16-12h-6m6 12h-6" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx="18" cy="16" r="2.2" fill="#fff" />
+      <path d="M24 10h-6l-4 6 4 6h6M8 10h6M8 22h6" stroke="#fff" strokeWidth="2.6" fill="none" strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx="14" cy="16" r="2.2" fill="#fff" />
     </svg>
   );
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { AlertTriangle, CircleDot, Link2, MonitorUp, Play, Send, Settings } from 'lucide-react';
+import type { BranchList } from '@shared/protocol';
 import type { SessionView, WorktreeInfo } from '@shared/types';
 import { DEFAULT_BRANCH_TEMPLATE, expandTemplate, slugify } from '@shared/issues';
 import { baseName, dirName, joinPath, pathSep } from '@shared/paths';
@@ -67,6 +68,53 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
   const [base, setBase] = useState('');
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [busy, setBusy] = useState(false);
+  /** existing worktree: keep its branch, create a new one, or check out another */
+  const [branchMode, setBranchMode] = useState<'keep' | 'new' | 'switch'>('keep');
+  const [switchTo, setSwitchTo] = useState('');
+  const [branchList, setBranchList] = useState<BranchList | null>(null);
+  const [branchErr, setBranchErr] = useState('');
+
+  useEffect(() => {
+    setBranchList(null);
+    setBranchErr('');
+    if (mode !== 'existing' || branchMode === 'keep' || !wt) return;
+    let live = true;
+    api
+      .branches(wt.id)
+      .then((b) => live && setBranchList(b))
+      .catch((e: Error) => live && setBranchErr(e.message));
+    return () => {
+      live = false;
+    };
+  }, [mode, branchMode, wt?.id]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const samePath = (a: string, b: string) => a.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === b.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
+  /** why the chosen branch cannot be used in this worktree (checked again on the machine) */
+  const branchProblem = useMemo((): { title: string; body: string } | undefined => {
+    if (mode !== 'existing' || !wt || branchMode === 'keep') return undefined;
+    const others = Object.values(st.worktrees).filter((w) => w.machineId === machineId && w.repoId === repoId && w.id !== wt.id && w.exists);
+    if (branchMode === 'new') {
+      const name = branch.trim();
+      if (name && (branchList?.local.some((b) => b.name === name) || others.some((w) => w.branch === name) || wt.branch === name)) {
+        return { title: `"${name}" already exists`, body: 'Choose "Another branch" to check it out, or pick a new name.' };
+      }
+      return undefined;
+    }
+    const target = switchTo.trim();
+    if (!target) return undefined;
+    // a remote branch ("origin/x") is checked out as a local "x"
+    const fromRemote = !!branchList?.remote.includes(target) && !branchList.local.some((b) => b.name === target);
+    const name = fromRemote ? target.slice(target.indexOf('/') + 1) : target;
+    if (fromRemote && branchList?.local.some((b) => b.name === name)) return { title: `There is already a local "${name}"`, body: `Pick "${name}" itself instead of ${target}.` };
+    const elsewhere = branchList?.local.find((b) => b.name === name && b.worktree && !samePath(b.worktree, wt.path))?.worktree ?? others.find((w) => w.branch === name)?.path;
+    if (elsewhere) {
+      return {
+        title: `"${name}" is checked out in another worktree`,
+        body: `${elsewhere} has it. Git lets a branch be checked out in only one worktree at a time: create a new branch instead, or switch that worktree to a different branch first (outside clamux).`,
+      };
+    }
+    return undefined;
+  }, [mode, wt, branchMode, branch, switchTo, branchList, st.worktrees, machineId, repoId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const subpaths = useMemo(() => {
     const counts = new Map<string, number>();
@@ -103,6 +151,15 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
     if (mode === 'existing') {
       if (!wt) return toast({ level: 'error', title: 'Pick a worktree' });
       p.cwd = cwdPreview;
+      if (branchMode !== 'keep') {
+        if (branchProblem) return toast({ level: 'error', title: branchProblem.title, body: branchProblem.body });
+        const name = branchMode === 'new' ? branch.trim() : switchTo.trim();
+        if (!name) return toast({ level: 'error', title: branchMode === 'new' ? 'Name the new branch' : 'Pick a branch to check out' });
+        if (name !== wt.branch || branchMode === 'new') {
+          p.worktreeId = wt.id;
+          p.checkout = branchMode === 'new' ? { branch: name, create: true, base: base.trim() || undefined } : { branch: name, create: false };
+        }
+      }
     } else {
       if (!branch.trim() || !path.trim()) return toast({ level: 'error', title: 'A new worktree needs a branch and a folder' });
       p.worktree = { repoId, path: path.trim(), branch: branch.trim(), base: base.trim() || undefined, createBranch: true };
@@ -135,8 +192,8 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
           <button className="btn" onClick={ui.close}>
             Cancel
           </button>
-          <button className="btn primary" onClick={() => void submit()} disabled={busy || !machineId || !repoId}>
-            <Play size={13} /> {mode === 'new' ? 'Create worktree & start' : 'Start session'}
+          <button className="btn primary" onClick={() => void submit()} disabled={busy || !machineId || !repoId || !!branchProblem}>
+            <Play size={13} /> {mode === 'new' ? 'Create worktree & start' : branchMode === 'new' ? 'Create branch & start' : branchMode === 'switch' ? 'Switch branch & start' : 'Start session'}
           </button>
         </>
       }
@@ -198,19 +255,96 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
         </div>
       </div>
       {mode === 'existing' ? (
-        <Field label="Worktree">
-          <select className="select" value={wt?.id ?? ''} onChange={(e) => setWtId(e.target.value)}>
-            {wts.map((w) => {
-              const n = busyFor(w);
-              return (
-                <option key={w.id} value={w.id}>
-                  {w.branch ?? baseName(w.path)} · {worktreeLabel(w, repo)}
-                  {n ? ` · ${n} live session${n > 1 ? 's' : ''}` : ''}
-                </option>
-              );
-            })}
-          </select>
-        </Field>
+        <>
+          <Field label="Worktree">
+            <select className="select" value={wt?.id ?? ''} onChange={(e) => setWtId(e.target.value)}>
+              {wts.map((w) => {
+                const n = busyFor(w);
+                return (
+                  <option key={w.id} value={w.id}>
+                    {w.branch ?? baseName(w.path)} · {worktreeLabel(w, repo)}
+                    {n ? ` · ${n} live session${n > 1 ? 's' : ''}` : ''}
+                  </option>
+                );
+              })}
+            </select>
+          </Field>
+          {wt && (
+            <div>
+              <span className="label">Branch</span>
+              <div className="seg">
+                <button className={branchMode === 'keep' ? 'on' : ''} onClick={() => setBranchMode('keep')}>
+                  Keep <span className="mono">{wt.branch ?? (wt.detached ? 'detached HEAD' : 'its branch')}</span>
+                </button>
+                <button className={branchMode === 'new' ? 'on' : ''} onClick={() => setBranchMode('new')}>
+                  New branch
+                </button>
+                <button className={branchMode === 'switch' ? 'on' : ''} onClick={() => setBranchMode('switch')}>
+                  Another branch
+                </button>
+              </div>
+            </div>
+          )}
+          {wt && branchMode === 'new' && (
+            <div className="field-row">
+              <Field label="New branch">
+                <input className="input mono" value={branch} onChange={(e) => (touch('branch'), setBranch(e.target.value))} placeholder="issue-123-fix-login" />
+              </Field>
+              <Field label="From">
+                <input className="input mono" value={base} onChange={(e) => (touch('base'), setBase(e.target.value))} placeholder={wt.branch ?? 'origin/main'} />
+              </Field>
+            </div>
+          )}
+          {wt && branchMode === 'switch' && (
+            <Field
+              label="Check out"
+              hint={branchErr ? `Could not list branches: ${branchErr}` : branchList ? 'A local branch, or a remote one (origin/…) to track it locally.' : 'Reading branches…'}
+            >
+              <input className="input mono" list="branch-options" value={switchTo} onChange={(e) => setSwitchTo(e.target.value)} placeholder="feature/x" autoFocus />
+              <datalist id="branch-options">
+                {(branchList?.local ?? [])
+                  .filter((b) => b.name !== wt.branch)
+                  .map((b) => (
+                    <option key={b.name} value={b.name}>
+                      {b.worktree ? `checked out in ${baseName(b.worktree)}` : b.at ? `local · ${ago(b.at)} ago` : 'local'}
+                    </option>
+                  ))}
+                {(branchList?.remote ?? [])
+                  .filter((r) => !branchList?.local.some((b) => b.name === r.slice(r.indexOf('/') + 1)))
+                  .map((r) => (
+                    <option key={r} value={r}>
+                      remote
+                    </option>
+                  ))}
+              </datalist>
+            </Field>
+          )}
+          {branchProblem && (
+            <div className="callout waiting">
+              <AlertTriangle size={16} color="var(--c-waiting)" />
+              <div className="grow">
+                <b>{branchProblem.title}.</b> {branchProblem.body}
+              </div>
+            </div>
+          )}
+          {wt && branchMode !== 'keep' && !branchProblem && (busyFor(wt) > 0 || (wt.status?.changed ?? 0) > 0) && (
+            <div className="callout warn">
+              <AlertTriangle size={16} color="var(--c-cache)" />
+              <div className="grow">
+                {busyFor(wt) > 0 && (
+                  <div>
+                    {busyFor(wt) === 1 ? 'A live session works' : `${busyFor(wt)} live sessions work`} in this worktree: switching its branch changes the files under {busyFor(wt) === 1 ? 'it' : 'them'}.
+                  </div>
+                )}
+                {(wt.status?.changed ?? 0) > 0 && (
+                  <div>
+                    It has {wt.status!.changed} uncommitted change{wt.status!.changed === 1 ? '' : 's'}: they come along to the {branchMode === 'new' ? 'new ' : ''}branch, and git refuses the switch if they clash with it.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </>
       ) : (
         <>
           <div className="field-row">
@@ -338,65 +472,6 @@ export function ConnectDialog({ from, to: preset }: { from: string; to?: string 
           </div>
         </div>
       )}
-    </Modal>
-  );
-}
-
-export function MessageDialog({ to }: { to: string }) {
-  const s = useStore((st) => st.sessions[to]);
-  const machine = useStore((st) => (s ? st.machines[s.machineId] : undefined));
-  const [text, setText] = useState('');
-  const [busy, setBusy] = useState(false);
-  if (!s) return null;
-  const send = async () => {
-    if (!text.trim()) return;
-    setBusy(true);
-    const r = await api.message(to, text.trim());
-    setBusy(false);
-    if (r) {
-      toast({ level: r.state === 'delivered' ? 'success' : 'info', title: r.state === 'delivered' ? 'Delivered' : 'Queued', body: r.state === 'delivered' ? 'The session has it now.' : 'It will be delivered when the session listens for clamux messages.' }, 4000);
-      ui.close();
-    }
-  };
-  return (
-    <Modal
-      title={`Message "${titleOf(s)}"`}
-      icon={<Send size={17} color="var(--accent)" />}
-      onClose={ui.close}
-      footer={
-        <>
-          <button className="btn ghost" onClick={() => void copyText(text).then(() => toast({ level: 'success', title: 'Copied' }, 2000))} disabled={!text}>
-            Copy instead
-          </button>
-          <span className="spacer" />
-          <span className="hint">Ctrl+Enter to send</span>
-          <button className="btn primary" onClick={() => void send()} disabled={busy || !text.trim()}>
-            <Send size={13} /> Send
-          </button>
-        </>
-      }
-    >
-      <div className="hint">
-        Goes to the session on {machine?.label ?? 'its machine'} and wakes it if idle. It arrives as a "[clamux] Message from the user" reminder, separate from what you type in its terminal.
-      </div>
-      {!s.mailbox && (
-        <div className="callout">
-          <AlertTriangle size={16} color="var(--c-cache)" />
-          <div className="grow">
-            <b>Not listening right now</b>
-            {s.presence !== 'live' ? 'The session is not running.' : s.hooked ? 'It will pick the message up after its current turn.' : 'The clamux plugin is not active in this session (clamux plugin install).'} The message is kept until it can be delivered.
-          </div>
-        </div>
-      )}
-      <textarea
-        className="textarea"
-        style={{ minHeight: 140 }}
-        autoFocus
-        value={text}
-        onChange={(e) => setText(e.target.value)}
-        onKeyDown={(e) => e.key === 'Enter' && (e.ctrlKey || e.metaKey) && void send()}
-        placeholder="What should it know or do?"
-      />
     </Modal>
   );
 }
@@ -586,8 +661,6 @@ export function Dialogs() {
       return <NewSessionDialog preset={dialog.preset} />;
     case 'connect':
       return <ConnectDialog from={dialog.from} to={dialog.to} />;
-    case 'message':
-      return <MessageDialog to={dialog.to} />;
     case 'link-issue':
       return <LinkIssueDialog sessionKey={dialog.key} />;
     case 'add-machine':

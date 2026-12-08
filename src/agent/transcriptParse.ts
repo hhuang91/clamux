@@ -5,7 +5,7 @@
  * everything here is defensive: unknown line types are ignored, every field is optional.
  */
 import type { ConversationItem } from '../shared/protocol.js';
-import type { SentMessage, TodoItem, ToolActivity } from '../shared/types.js';
+import type { Artifact, SentMessage, TodoItem, ToolActivity } from '../shared/types.js';
 import { issueMentionsFromText } from '../shared/issues.js';
 
 export interface TranscriptMeta {
@@ -43,16 +43,73 @@ export interface TranscriptMeta {
   sentMessages: SentMessage[];
   turnEndedAt?: number;
   issueMentions: number[];
+  /** Files shared with the user, published pages, plans, documents written (newest last). */
+  artifacts: Artifact[];
   /** Only part of the file was read, so counts are lower bounds. */
   partial?: boolean;
 }
 
 export function emptyMeta(): TranscriptMeta {
-  return { promptCount: 0, assistantCount: 0, toolCount: 0, sentMessages: [], issueMentions: [] };
+  return { promptCount: 0, assistantCount: 0, toolCount: 0, sentMessages: [], issueMentions: [], artifacts: [] };
 }
 
 const MAX_TEXT = 600;
 const MAX_SENT = 30;
+const MAX_ARTIFACTS = 40;
+
+/** Files a session writes that are deliverables rather than source code. */
+const DOC_FILE = /\.(md|markdown|html?|pdf|png|jpe?g|gif|svg|webp|bmp|csv|tsv|xlsx?|docx?|pptx?|ipynb|txt)$/i;
+const ARTIFACT_URL = /https:\/\/claude\.ai\/(?:public\/)?artifacts?\/[A-Za-z0-9_-]+/g;
+
+/** Record an artifact, replacing an older entry for the same file / link. */
+export function addArtifact(m: TranscriptMeta, a: Artifact): void {
+  const list = (m.artifacts ??= []);
+  const same = (x: Artifact) => (a.path && x.path === a.path) || (a.url && x.url === a.url) || (a.kind === 'plan' && x.kind === 'plan' && x.at === a.at);
+  const i = list.findIndex(same);
+  if (i >= 0) {
+    // keep the better description (a caption beats none)
+    a = { ...list[i]!, ...a, title: a.title ?? list[i]!.title };
+    list.splice(i, 1);
+  }
+  list.push(a);
+  if (list.length > MAX_ARTIFACTS) list.splice(0, list.length - MAX_ARTIFACTS);
+}
+
+function linksIn(text: string, at: number | undefined, m: TranscriptMeta): void {
+  for (const url of text.match(ARTIFACT_URL) ?? []) addArtifact(m, { kind: 'link', url, at: at ?? Date.now(), source: 'link' });
+}
+
+function firstLineOf(text: string): string {
+  return (text.split(/\r?\n/).find((l) => l.trim()) ?? '').replace(/^#+\s*/, '').trim().slice(0, 120);
+}
+
+/**
+ * Messages clamux delivered into a session. They are recorded as hook output, e.g.
+ *   Stop hook blocking error from command "...": [clamux] Message from the user, sent from …:
+ *
+ *   <text>
+ *   (You are "web-1a". …)
+ * several are joined by a "-----" line.
+ */
+export function parseClamuxMessages(raw: string): { from: string; text: string }[] {
+  const start = raw.indexOf('[clamux] Message from');
+  if (start < 0) return [];
+  const body = raw
+    .slice(start)
+    .replace(/(<|&lt;)\/system-reminder(>|&gt;)[\s\S]*$/, '')
+    .trim();
+  const out: { from: string; text: string }[] = [];
+  for (const chunk of body.split(/\n-{5,}\n/)) {
+    const m = /^\s*\[clamux\] Message from (.+?):\r?\n([\s\S]*)$/.exec(chunk.trim());
+    if (!m) continue;
+    const text = m[2]!
+      .replace(/\n\s*\(You are "[^"]*"\.[^\n]*\)\s*$/, '')
+      .replace(/\n\s*Reply with: clamux-msg send [^\n]*\s*$/, '')
+      .trim();
+    out.push({ from: m[1]!.trim(), text });
+  }
+  return out;
+}
 
 function ts(entry: Record<string, unknown>): number | undefined {
   const t = entry.timestamp;
@@ -98,6 +155,15 @@ export function cleanPrompt(raw: string): CleanPrompt | undefined {
   const s = raw.replace(STRIP_BLOCKS, '').trim();
   if (!s || NON_HUMAN_PREFIX.test(s)) return undefined;
   return { text: clip(s), isCommand: false };
+}
+
+/** The text of a tool result (a string, or an array of content blocks). */
+function resultText(content: unknown): string {
+  if (typeof content === 'string') return content;
+  if (!Array.isArray(content)) return '';
+  return content
+    .map((b) => (b && typeof b === 'object' && (b as { type?: unknown }).type === 'text' ? String((b as { text?: unknown }).text ?? '') : ''))
+    .join('\n');
 }
 
 function textOfContent(content: unknown): { text: string; hasToolResult: boolean; images: number } {
@@ -245,9 +311,12 @@ export function applyEntry(m: TranscriptMeta, entry: Record<string, unknown>): v
       const { text, hasToolResult, images } = textOfContent(content);
       if (hasToolResult && Array.isArray(content)) {
         for (const block of content as Record<string, unknown>[]) {
-          if (block?.type === 'tool_result' && m.lastTool && block.tool_use_id === m.lastTool.id) {
+          if (block?.type !== 'tool_result') continue;
+          if (m.lastTool && block.tool_use_id === m.lastTool.id) {
             m.lastTool = { ...m.lastTool, done: true, isError: block.is_error === true };
           }
+          // published pages come back in tool results (e.g. an artifact publish tool)
+          if (block.is_error !== true) linksIn(resultText(block.content), at, m);
         }
         return;
       }
@@ -287,6 +356,7 @@ export function applyEntry(m: TranscriptMeta, entry: Record<string, unknown>): v
         if (block.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
           m.lastAssistantText = clip(block.text, 900);
           m.lastAssistantAt = at;
+          linksIn(block.text, at, m);
         } else if (block.type === 'tool_use' && typeof block.name === 'string') {
           m.toolCount++;
           const name = block.name;
@@ -301,6 +371,15 @@ export function applyEntry(m: TranscriptMeta, entry: Record<string, unknown>): v
           } else if (name === 'SendMessage' && typeof input?.to === 'string') {
             m.sentMessages.push({ to: input.to, summary: input.summary ? clip(str(input.summary), 160) : undefined, at: at ?? Date.now() });
             if (m.sentMessages.length > MAX_SENT) m.sentMessages.splice(0, m.sentMessages.length - MAX_SENT);
+          } else if (name === 'SendUserFile') {
+            const files = Array.isArray(input?.files) ? (input!.files as unknown[]).filter((f): f is string => typeof f === 'string') : typeof input?.file === 'string' ? [input.file] : [];
+            const caption = input?.caption ? clip(str(input.caption), 300) : undefined;
+            for (const path of files) addArtifact(m, { kind: 'file', path, title: caption, at: at ?? Date.now(), source: 'SendUserFile' });
+          } else if ((name === 'Write' || name === 'NotebookEdit') && typeof (input?.file_path ?? input?.notebook_path) === 'string') {
+            const path = str(input!.file_path) || str(input!.notebook_path);
+            if (DOC_FILE.test(path)) addArtifact(m, { kind: 'file', path, at: at ?? Date.now(), source: name });
+          } else if (name === 'ExitPlanMode' && typeof input?.plan === 'string') {
+            addArtifact(m, { kind: 'plan', title: firstLineOf(input.plan) || 'Plan', at: at ?? Date.now(), source: 'ExitPlanMode' });
           }
         }
       }
@@ -332,9 +411,18 @@ export function parseLines(text: string): Record<string, unknown>[] {
 
 /** Build a readable conversation timeline (newest last) from transcript entries. */
 export function toConversation(entries: Record<string, unknown>[], limit = 80): ConversationItem[] {
+  return conversationItems(entries).items.slice(-limit);
+}
+
+/** Every conversation item, plus the index of the entry each one came from (non-decreasing). */
+export function conversationItems(entries: Record<string, unknown>[]): { items: ConversationItem[]; entryOf: number[] } {
   const items: ConversationItem[] = [];
+  const entryOf: number[] = [];
   const toolIndex = new Map<string, number>();
-  for (const entry of entries) {
+  for (let k = 0; k < entries.length; k++) {
+    // items pushed while handling the previous entry belong to it
+    while (entryOf.length < items.length) entryOf.push(k - 1);
+    const entry = entries[k]!;
     if (entry.isSidechain === true) continue;
     const at = ts(entry);
     if (entry.type === 'user') {
@@ -351,6 +439,12 @@ export function toConversation(entries: Record<string, unknown>[], limit = 80): 
       if (entry.isMeta === true || entry.isCompactSummary === true || entry.isVisibleInTranscriptOnly === true) continue;
       const { text, hasToolResult, images } = textOfContent(content);
       if (hasToolResult) continue;
+      // messages clamux delivered (recorded as hook output, not as a prompt)
+      const delivered = text.includes('[clamux] Message from') ? parseClamuxMessages(text) : [];
+      if (delivered.length) {
+        for (const d of delivered) items.push({ kind: 'clamux', from: d.from, text: clip(d.text, 6000), at });
+        continue;
+      }
       const c = cleanPrompt(text || (images ? '[image]' : ''));
       if (c) items.push({ kind: 'user', text: c.isCommand ? c.text : clip(text.replace(STRIP_BLOCKS, '').trim() || c.text, 4000), at });
     } else if (entry.type === 'assistant') {
@@ -361,6 +455,16 @@ export function toConversation(entries: Record<string, unknown>[], limit = 80): 
         if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
           items.push({ kind: 'assistant', text: clip(block.text, 6000), at });
         } else if (block?.type === 'tool_use' && typeof block.name === 'string') {
+          const input = (block.input ?? {}) as Record<string, unknown>;
+          if (block.name === 'SendUserFile') {
+            const files = Array.isArray(input.files) ? (input.files as unknown[]).filter((f): f is string => typeof f === 'string') : typeof input.file === 'string' ? [input.file] : [];
+            items.push({ kind: 'artifact', files, text: clip(str(input.caption), 1000), at });
+            continue;
+          }
+          if (block.name === 'ExitPlanMode' && typeof input.plan === 'string') {
+            items.push({ kind: 'plan', text: clip(input.plan, 12000), at });
+            continue;
+          }
           toolIndex.set(str(block.id), items.length);
           items.push({ kind: 'tool', toolName: displayToolName(block.name), text: summarizeTool(block.name, block.input), at });
         }
@@ -369,9 +473,10 @@ export function toConversation(entries: Record<string, unknown>[], limit = 80): 
       items.push({ kind: 'system', text: clip(entry.content, 2000), at });
     } else if (entry.type === 'system' && entry.subtype === 'compact_boundary') {
       const meta = (entry.compactMetadata ?? {}) as Record<string, unknown>;
-      const k = (n: unknown) => (typeof n === 'number' ? `${Math.round(n / 1000)}k` : '?');
-      items.push({ kind: 'system', text: `Conversation compacted (${meta.trigger === 'manual' ? '/compact' : 'automatically'}): ${k(meta.preTokens)} → ${k(meta.postTokens)} tokens`, at });
+      const kTok = (n: unknown) => (typeof n === 'number' ? `${Math.round(n / 1000)}k` : '?');
+      items.push({ kind: 'system', text: `Conversation compacted (${meta.trigger === 'manual' ? '/compact' : 'automatically'}): ${kTok(meta.preTokens)} → ${kTok(meta.postTokens)} tokens`, at });
     }
   }
-  return items.slice(-limit);
+  while (entryOf.length < items.length) entryOf.push(entries.length - 1);
+  return { items, entryOf };
 }

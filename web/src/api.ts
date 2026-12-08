@@ -1,5 +1,5 @@
 /** Actions: everything the UI asks the hub to do. Errors surface as toasts. */
-import type { ConversationItem } from '@shared/protocol';
+import type { BranchList, ConversationPage } from '@shared/protocol';
 import type { ClamuxMessage, HubSettings, IssueKey, SessionLink, SessionMeta } from '@shared/types';
 import { notifyEvent } from './lib/notify';
 import { applyHubMessage, toast, useStore } from './store';
@@ -29,6 +29,9 @@ export interface StartParams {
   cwd?: string;
   subpath?: string;
   worktree?: { repoId: string; path: string; branch: string; base?: string; createBranch: boolean };
+  /** existing worktree: switch it to another branch (or a new one) before starting */
+  worktreeId?: string;
+  checkout?: { branch: string; create: boolean; base?: string };
   name?: string;
   label?: string;
   prompt?: string;
@@ -41,8 +44,11 @@ export const api = {
   resume: (key: string, force = false) => act<{ cwd: string }>('session.resume', { key, force }, 'Resuming in a new terminal'),
   forget: (key: string) => act('session.forget', { key }),
   meta: (key: string, patch: Partial<SessionMeta>) => act('session.meta', { key, patch }),
-  conversation: (key: string, limit = 80) => socket.call<ConversationItem[]>('session.conversation', { key, limit }),
+  conversation: (key: string, opts: { limit?: number; before?: number } = {}) => socket.call<ConversationPage>('session.conversation', { key, limit: opts.limit ?? 80, ...(opts.before !== undefined ? { before: opts.before } : {}) }),
+  artifactPreview: (key: string, path: string, head?: number) => socket.call('artifact.preview', head ? { key, path, head } : { key, path }),
+  artifactOpen: (key: string, path: string) => act('artifact.open', { key, path }, 'Opening it on its machine'),
   wtTerminal: (worktreeId: string, subpath?: string) => act('worktree.terminal', { worktreeId, subpath }, 'Opened a terminal'),
+  branches: (worktreeId: string) => socket.call<BranchList>('worktree.branches', { worktreeId }),
   folder: (machineId: string, path: string) => act('folder.open', { machineId, path }),
   editor: (machineId: string, path: string) => act('editor.open', { machineId, path }, 'Opening the editor'),
   start: (p: StartParams) => act<{ key: string; cwd: string }>('session.start', p, 'Starting a new Claude session'),
@@ -52,6 +58,7 @@ export const api = {
   link: (a: string, b: string, note?: string) => act<SessionLink>('link.create', { a, b, note }),
   unlink: (id: string) => act('link.delete', { id }),
   message: (to: string, text: string) => act<ClamuxMessage>('message.send', { to, text }),
+  cancelMessage: (id: string) => act<ClamuxMessage>('message.cancel', { id }),
   connect: (a: string, b: string, note?: string) => act<SessionLink>('connect', { a, b, note }, 'Connected: both sessions got an introduction'),
   settings: (patch: Partial<HubSettings>) => act<HubSettings>('settings.update', { patch }),
   machine: (machineId: string, patch: { label?: string; hue?: number }) => act('machine.update', { machineId, ...patch }),

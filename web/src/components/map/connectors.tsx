@@ -132,13 +132,13 @@ export function ConnectorLayer({ canvasRef, edges, hovered }: { canvasRef: RefOb
         const xb = b.r;
         const xm = Math.max(xa, xb) + off;
         d = `M${xa},${a.cy} C${xm},${a.cy} ${xm},${b.cy} ${xb},${b.cy}`;
-        lx = xm - off * 0.25;
+        lx = xm;
       } else {
         const xa = a.l;
         const xb = b.l;
         const xm = Math.min(xa, xb) - off;
         d = `M${xa},${a.cy} C${xm},${a.cy} ${xm},${b.cy} ${xb},${b.cy}`;
-        lx = xm + off * 0.25;
+        lx = xm;
       }
       out.push({ id: e.id, d, cls: `edge ${e.kind}`, label: e.label, lx, ly: (a.cy + b.cy) / 2, hot });
     }

@@ -20,6 +20,7 @@ import {
   Sparkles,
   SquareTerminal,
   Unlink,
+  MessagesSquare,
   X,
 } from 'lucide-react';
 import type { ConversationItem } from '@shared/protocol';
@@ -29,8 +30,10 @@ import { api } from '../api';
 import { ago, agoLong, clock, duration, hueColor, tokens } from '../lib/format';
 import { Markdown } from '../lib/markdown';
 import { attentionOf, issueId, prForBranch, repoFullName, sessionIssue, statusOf, titleOf, worktreeLabel } from '../lib/model';
+import { deliveryOf } from '../lib/delivery';
 import { ui, useStore } from '../store';
 import { CacheRing, CopyButton, GitHubMark, StatusDot, TimeAgo } from './ui';
+import { ArtifactsSection } from './Artifacts';
 
 function resumeCommand(platform: string, s: SessionView): string {
   const cwd = s.cwdExists ? s.cwd : (s.originCwd ?? s.cwd);
@@ -103,8 +106,8 @@ function Conversation({ s }: { s: SessionView }) {
     const t = setTimeout(
       () => {
         api
-          .conversation(s.key, limit)
-          .then((r) => !cancelled && setItems(r))
+          .conversation(s.key, { limit })
+          .then((r) => !cancelled && setItems(r.items))
           .catch((e: Error) => !cancelled && setError(e.message));
       },
       first.current ? 0 : 900,
@@ -253,7 +256,7 @@ function Connections({ s }: { s: SessionView }) {
         <button className="btn small" onClick={() => ui.open({ kind: 'connect', from: s.key })}>
           <Link2 size={12} /> Connect to another session
         </button>
-        <button className="btn small" onClick={() => ui.open({ kind: 'message', to: s.key })}>
+        <button className="btn small" onClick={() => ui.openChat(s.key)}>
           <Send size={12} /> Message
         </button>
       </div>
@@ -265,7 +268,12 @@ function Connections({ s }: { s: SessionView }) {
             return (
               <div key={m.id} className="m">
                 <div className="h">
-                  <b>{from}</b> → {to} · {ago(m.at)} · {m.state === 'delivered' ? 'delivered' : 'waiting for delivery'}
+                  <b>{from}</b> → {to} · {ago(m.at)} · {m.state === 'delivered' ? 'delivered' : m.state === 'cancelled' ? 'cancelled' : m.state === 'failed' ? 'not delivered' : 'waiting for delivery'}
+                  {(m.state === 'queued' || m.state === 'failed') && (
+                    <button className="bubble-act" onClick={() => void api.cancelMessage(m.id)} title="Take it out of the queue">
+                      <X size={11} /> Cancel
+                    </button>
+                  )}
                 </div>
                 {m.text.length > 400 ? m.text.slice(0, 400) + '…' : m.text}
               </div>
@@ -352,7 +360,7 @@ export function Drawer() {
               <RotateCcw size={13} /> Resume
             </button>
           )}
-          <button className="btn small" onClick={() => ui.open({ kind: 'message', to: s.key })}>
+          <button className="btn small" onClick={() => ui.openChat(s.key)}>
             <Send size={13} /> Message
           </button>
           <button className="btn small" onClick={() => ui.open({ kind: 'connect', from: s.key })}>
@@ -514,7 +522,9 @@ export function Drawer() {
             <dd className="row">
               <span className="mono">{s.handle}</span>
               <CopyButton text={s.handle} />
-              <span className="hint">{s.mailbox ? 'mailbox listening' : s.hooked ? 'plugin on' : 'plugin not installed'}</span>
+              <span className="hint" title={deliveryOf(s, machine).note}>
+                {deliveryOf(s, machine).short}
+              </span>
             </dd>
             {s.remote?.url && (
               <>
@@ -546,6 +556,18 @@ export function Drawer() {
         </div>
 
         <div className="section">
+          <h3>
+            Artifacts <span className="spacer" />
+            {s.artifacts?.length ? (
+              <span className="muted" style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 500 }}>
+                {s.artifacts.length}
+              </span>
+            ) : null}
+          </h3>
+          <ArtifactsSection s={s} />
+        </div>
+
+        <div className="section">
           <h3>Issue</h3>
           <IssueSection s={s} />
         </div>
@@ -561,6 +583,9 @@ export function Drawer() {
             <span className="muted" style={{ textTransform: 'none', letterSpacing: 0, fontWeight: 500 }}>
               {s.transcriptBytes ? `${(s.transcriptBytes / 1024 / 1024).toFixed(1)} MB transcript` : ''}
             </span>
+            <button className="btn small" onClick={() => ui.openChat(s.key)} style={{ textTransform: 'none', letterSpacing: 0 }}>
+              <MessagesSquare size={12} /> Open chat
+            </button>
           </h3>
           <Conversation s={s} />
         </div>

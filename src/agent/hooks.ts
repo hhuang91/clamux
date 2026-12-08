@@ -26,6 +26,8 @@ export interface HookState {
   socket?: string;
   title?: string;
   lastAssistant?: string;
+  /** clamux plugin version that sent the events */
+  pluginVersion?: string;
 }
 
 export interface HookEnvelope {
@@ -34,6 +36,8 @@ export interface HookEnvelope {
   ppid?: number;
   socket?: string;
   at?: number;
+  /** plugin version (scripts from 0.2 on) */
+  v?: string;
 }
 
 function s(v: unknown): string | undefined {
@@ -86,6 +90,7 @@ export class HookIngest extends EventEmitter {
     st.lastEventAt = at;
     if (env.ppid) st.pid = env.ppid;
     if (env.socket) st.socket = env.socket;
+    if (typeof env.v === 'string' && /^[\w.+-]{1,32}$/.test(env.v)) st.pluginVersion = env.v;
     const cwd = s(p.cwd);
     if (cwd) st.cwd = cwd;
     const title = s(p.session_title);

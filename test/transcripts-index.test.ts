@@ -37,7 +37,8 @@ describe('TranscriptIndex', () => {
       expect(idx.bySession(S)?.meta.aiTitle).toBe('Title two');
 
       const convo = await idx.conversation(S);
-      expect(convo.map((c) => c.text)).toEqual(['first prompt', 'second prompt']);
+      expect(convo.items.map((c) => c.text)).toEqual(['first prompt', 'second prompt']);
+      expect(convo.more).toBe(false);
 
       rmSync(file);
       await (idx as unknown as { update(f: string): Promise<void> }).update(file);

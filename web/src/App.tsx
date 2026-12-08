@@ -12,6 +12,8 @@ import { Rail, useAttention } from './components/Rail';
 import { SessionsView } from './components/SessionsView';
 import { TopBar } from './components/TopBar';
 import { Toasts } from './components/Toasts';
+import { ChatWindow } from './components/Chat';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { BrandMark } from './components/ui';
 
 function useTheme(): 'light' | 'dark' {
@@ -60,6 +62,10 @@ export function App() {
         ui.openPalette(!st.paletteOpen);
         return;
       }
+      if (st.chatWith) {
+        if (e.key === 'Escape') ui.closeChat();
+        return;
+      }
       if (st.paletteOpen || st.dialog || typing(e) || e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.key === 'Escape' && st.selected) ui.select(undefined);
       else if (e.key === '1') ui.setView('map');
@@ -99,13 +105,22 @@ export function App() {
       <div className={`app-main${railOpen ? '' : ' rail-closed'}`}>
         <Rail />
         <main className="content">
-          {view === 'map' && <MapView />}
-          {view === 'issues' && <IssuesView />}
-          {view === 'sessions' && <SessionsView />}
+          <ErrorBoundary name={view} key={view}>
+            {view === 'map' && <MapView />}
+            {view === 'issues' && <IssuesView />}
+            {view === 'sessions' && <SessionsView />}
+          </ErrorBoundary>
         </main>
       </div>
-      <Drawer />
-      <Dialogs />
+      <ErrorBoundary name="details panel">
+        <Drawer />
+      </ErrorBoundary>
+      <ErrorBoundary name="dialog">
+        <Dialogs />
+      </ErrorBoundary>
+      <ErrorBoundary name="chat">
+        <ChatWindow />
+      </ErrorBoundary>
       <Palette />
       <Toasts />
     </div>

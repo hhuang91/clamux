@@ -80,9 +80,19 @@ export interface AgentMethods {
   'folder.open': { path: string };
   'editor.open': { path: string };
   'worktree.create': { repoId: string; path: string; branch: string; base?: string; createBranch: boolean };
-  'session.conversation': { sessionId: string; limit?: number };
+  /** the newest `limit` items, or those before the byte offset `before` */
+  'session.conversation': { sessionId: string; limit?: number; before?: number };
   'git.refresh': { worktreeId?: string };
   'mailbox.deliver': { sessionId: string; messageId: string; text: string };
+  /** local branches (with the worktree each is checked out in) and remote branches */
+  'git.branches': { path: string };
+  /** switch an existing worktree to another branch, or to a new one */
+  'worktree.checkout': { path: string; branch: string; create: boolean; base?: string };
+  /** take a queued message back: removed, already delivered, or not there */
+  'mailbox.cancel': { sessionId: string; messageId: string };
+  /** head: only the first bytes of a text file (thumbnails) */
+  'artifact.preview': { sessionId: string; path: string; head?: number };
+  'artifact.open': { sessionId: string; path: string };
   'peers.update': { peers: PeerInfo[] };
 }
 
@@ -113,9 +123,40 @@ export type UiToHub = RpcCall;
 // ───────────────────────────── conversation preview ─────────────────────────────
 
 export interface ConversationItem {
-  kind: 'user' | 'assistant' | 'tool' | 'system';
+  /** clamux: a message delivered through clamux; artifact: files shared with the user; plan: a plan for review */
+  kind: 'user' | 'assistant' | 'tool' | 'system' | 'clamux' | 'artifact' | 'plan';
   text: string;
   at?: number;
   toolName?: string;
   isError?: boolean;
+  /** clamux: who sent it ("the user, sent from the clamux dashboard" or a session) */
+  from?: string;
+  /** artifact: the files that were shared */
+  files?: string[];
+  /** byte offset of the transcript line it came from (several items can share one) */
+  pos?: number;
 }
+
+/** Branches of a repo, seen from one of its worktrees. */
+export interface BranchList {
+  current?: string;
+  /** newest commit first; `worktree`: the worktree that has it checked out */
+  local: { name: string; worktree?: string; at?: number }[];
+  /** remote-tracking branches, e.g. origin/feature-x */
+  remote: string[];
+}
+
+/** A slice of a conversation, newest last. */
+export interface ConversationPage {
+  items: ConversationItem[];
+  /** byte offset where this slice starts: ask for `before: start` to get the one before it */
+  start?: number;
+  /** there is earlier conversation */
+  more: boolean;
+}
+
+/** What the agent returns when the UI previews an artifact file. */
+export type ArtifactPreview =
+  | { type: 'image'; mime: string; data: string; size: number }
+  | { type: 'text'; text: string; truncated: boolean; size: number }
+  | { type: 'none'; size: number; reason: string };

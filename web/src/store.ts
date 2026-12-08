@@ -32,7 +32,6 @@ export interface NewSessionPreset {
 export type Dialog =
   | { kind: 'new-session'; preset?: NewSessionPreset }
   | { kind: 'connect'; from: string; to?: string }
-  | { kind: 'message'; to: string }
   | { kind: 'link-issue'; key: string }
   | { kind: 'add-machine' }
   | { kind: 'settings' }
@@ -79,7 +78,23 @@ export interface Store extends Records {
   collapsedLanes: Record<string, boolean>;
   /** A request to bring a machine's lane into view (from the machine bar or the side panel). */
   laneFocus?: { id: string; at: number };
+  /** Issues view: show only this repo (undefined = all repos). */
+  issuesRepo?: string;
+  /** Issues view: repo sections folded. */
+  collapsedIssueRepos: Record<string, boolean>;
+  /** Issues view: quick filters per repo. */
+  issueFilters: Record<string, IssueFilter>;
+  /** Which session the chat window shows. */
+  chatWith?: string;
   now: number;
+}
+
+export interface IssueFilter {
+  /** login, '' = any, '-' = unassigned */
+  assignee?: string;
+  /** milestone title, '' = any, '-' = no milestone */
+  milestone?: string;
+  label?: string;
 }
 
 const COLLS: CollectionName[] = ['machines', 'repos', 'worktrees', 'sessions', 'issues', 'prs', 'links', 'messages'];
@@ -97,7 +112,9 @@ function toRecord<T>(list: T[]): Record<string, T> {
 
 const saved = (() => {
   try {
-    return JSON.parse(localStorage.getItem('clamux.ui') ?? '{}') as Partial<Pick<Store, 'view' | 'railOpen' | 'expandedRepos' | 'collapsedGroups' | 'collapsedLanes'>>;
+    return JSON.parse(localStorage.getItem('clamux.ui') ?? '{}') as Partial<
+      Pick<Store, 'view' | 'railOpen' | 'expandedRepos' | 'collapsedGroups' | 'collapsedLanes' | 'collapsedIssueRepos'>
+    >;
   } catch {
     return {};
   }
@@ -125,6 +142,8 @@ export const useStore = create<Store>(() => ({
   expandedPast: {},
   collapsedGroups: saved.collapsedGroups ?? {},
   collapsedLanes: saved.collapsedLanes ?? {},
+  collapsedIssueRepos: saved.collapsedIssueRepos ?? {},
+  issueFilters: {},
   now: Date.now(),
 }));
 
@@ -134,11 +153,19 @@ useStore.subscribe((s, prev) => {
     s.railOpen !== prev.railOpen ||
     s.expandedRepos !== prev.expandedRepos ||
     s.collapsedGroups !== prev.collapsedGroups ||
-    s.collapsedLanes !== prev.collapsedLanes
+    s.collapsedLanes !== prev.collapsedLanes ||
+    s.collapsedIssueRepos !== prev.collapsedIssueRepos
   ) {
     localStorage.setItem(
       'clamux.ui',
-      JSON.stringify({ view: s.view, railOpen: s.railOpen, expandedRepos: s.expandedRepos, collapsedGroups: s.collapsedGroups, collapsedLanes: s.collapsedLanes }),
+      JSON.stringify({
+        view: s.view,
+        railOpen: s.railOpen,
+        expandedRepos: s.expandedRepos,
+        collapsedGroups: s.collapsedGroups,
+        collapsedLanes: s.collapsedLanes,
+        collapsedIssueRepos: s.collapsedIssueRepos,
+      }),
     );
   }
 });
@@ -214,25 +241,49 @@ export const ui = {
   /** Show the map scrolled to a machine's lane (expanding it if folded). */
   focusLane: (machineId: string) =>
     useStore.setState((s) => ({ view: 'map', collapsedLanes: { ...s.collapsedLanes, [machineId]: false }, laneFocus: { id: machineId, at: Date.now() } })),
+  /** Issues view, showing one repo (unfolded), or every repo when repoId is undefined. */
+  openIssues: (repoId?: string) =>
+    useStore.setState((s) => ({
+      view: 'issues',
+      issuesRepo: repoId,
+      collapsedIssueRepos: repoId ? { ...s.collapsedIssueRepos, [repoId]: false } : s.collapsedIssueRepos,
+    })),
+  toggleIssueRepo: (repoId: string) => useStore.setState((s) => ({ collapsedIssueRepos: { ...s.collapsedIssueRepos, [repoId]: !s.collapsedIssueRepos[repoId] } })),
+  setIssueFilter: (repoId: string, patch: IssueFilter) => useStore.setState((s) => ({ issueFilters: { ...s.issueFilters, [repoId]: { ...s.issueFilters[repoId], ...patch } } })),
+  openChat: (key: string) => useStore.setState({ chatWith: key }),
+  closeChat: () => useStore.setState({ chatWith: undefined }),
 };
 
-// ───────────── deep links: #map | #issues | #sessions, plus &s=<session key> ─────────────
-function readHash(): { view?: View; selected?: string } {
+// ───── deep links: #map | #issues | #sessions, plus &s=<session key>, &repo=<repo id>, &chat=<session key> ─────
+function readHash(): { view?: View; selected?: string; repo?: string; chat?: string } {
   const h = new URLSearchParams(location.hash.replace(/^#/, '').replace(/^(map|issues|sessions)&?/, (m, v: string) => `view=${v}&`));
   const view = h.get('view') as View | null;
-  return { view: view && ['map', 'issues', 'sessions'].includes(view) ? view : undefined, selected: h.get('s') ?? undefined };
+  return {
+    view: view && ['map', 'issues', 'sessions'].includes(view) ? view : undefined,
+    selected: h.get('s') ?? undefined,
+    repo: h.get('repo') ?? undefined,
+    chat: h.get('chat') ?? undefined,
+  };
 }
 
-const initial = readHash();
-if (initial.view || initial.selected) useStore.setState({ ...(initial.view ? { view: initial.view } : {}), ...(initial.selected ? { selected: initial.selected } : {}) });
+function applyHash(h: ReturnType<typeof readHash>, initialLoad: boolean): void {
+  useStore.setState({
+    ...(h.view ? { view: h.view } : {}),
+    ...(initialLoad && !h.selected ? {} : { selected: h.selected }),
+    ...(h.view === 'issues' ? { issuesRepo: h.repo } : {}),
+    ...(initialLoad && !h.chat ? {} : { chatWith: h.chat }),
+  });
+}
 
-window.addEventListener('hashchange', () => {
-  const h = readHash();
-  useStore.setState({ ...(h.view ? { view: h.view } : {}), selected: h.selected });
-});
+applyHash(readHash(), true);
+window.addEventListener('hashchange', () => applyHash(readHash(), false));
 
 useStore.subscribe((s, prev) => {
-  if (s.view === prev.view && s.selected === prev.selected) return;
-  const hash = `#${s.view}${s.selected ? `&s=${encodeURIComponent(s.selected)}` : ''}`;
+  if (s.view === prev.view && s.selected === prev.selected && s.issuesRepo === prev.issuesRepo && s.chatWith === prev.chatWith) return;
+  const parts: string[] = [s.view];
+  if (s.selected) parts.push(`s=${encodeURIComponent(s.selected)}`);
+  if (s.view === 'issues' && s.issuesRepo) parts.push(`repo=${encodeURIComponent(s.issuesRepo)}`);
+  if (s.chatWith) parts.push(`chat=${encodeURIComponent(s.chatWith)}`);
+  const hash = `#${parts.join('&')}`;
   if (location.hash !== hash) history.replaceState(null, '', hash);
 });

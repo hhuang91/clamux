@@ -103,6 +103,18 @@ export class Mailbox extends EventEmitter {
     return 'queued';
   }
 
+  /** Take a message back before the session's hook picked it up. */
+  cancel(sessionId: string, messageId: string): 'removed' | 'delivered' | 'absent' {
+    if (this.recent.has(messageId)) return 'delivered';
+    const q = this.queues.get(sessionId);
+    const i = q ? q.findIndex((m) => m.messageId === messageId) : -1;
+    if (!q || i < 0) return 'absent';
+    q.splice(i, 1);
+    if (!q.length) this.queues.delete(sessionId);
+    this.emit('state', sessionId);
+    return 'removed';
+  }
+
   /** Session is gone: release its hook and drop what was waiting for it (the hub still has it). */
   close(sessionId: string): void {
     const w = this.waiters.get(sessionId);

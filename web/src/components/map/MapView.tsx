@@ -222,7 +222,7 @@ const SessionCard = memo(function SessionCard({ s }: { s: SessionView }) {
             <RotateCcw size={14} />
           </Act>
         )}
-        <Act title="Send a message to this session" onClick={() => ui.open({ kind: 'message', to: s.key })}>
+        <Act title="Chat with this session" onClick={() => ui.openChat(s.key)}>
           <Send size={14} />
         </Act>
         <Act title="Connect with another session" onClick={() => ui.open({ kind: 'connect', from: s.key })}>
@@ -370,11 +370,11 @@ function RepoNode({ rg }: { rg: RepoGroup }) {
       </div>
       {repo.github && counts.loaded && (
         <div className="chips">
-          <button className="chip issue button" title="Open issues" onClick={() => ui.setView('issues')}>
+          <button className="chip issue button" title="Open issues" onClick={() => ui.openIssues(rg.repo.id)}>
             <CircleDot size={11} />
             {counts.issues}
           </button>
-          <button className="chip pr button" title="Open pull requests" onClick={() => ui.setView('issues')}>
+          <button className="chip pr button" title="Open pull requests" onClick={() => ui.openIssues(rg.repo.id)}>
             <GitPullRequest size={11} />
             {counts.prs}
           </button>

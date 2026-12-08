@@ -40,6 +40,7 @@ function mapIssue(repoId: string, o: Record<string, any>): Issue {
     labels: Array.isArray(o.labels) ? o.labels.map((l: any) => ({ name: String(l.name), color: l.color ? String(l.color) : undefined })) : [],
     assignees: Array.isArray(o.assignees) ? o.assignees.map((a: any) => String(a.login)) : [],
     author: o.author?.login,
+    milestone: o.milestone?.title ? String(o.milestone.title) : undefined,
     updatedAt: toTime(o.updatedAt),
   };
 }
@@ -54,6 +55,21 @@ export class GitHubService extends EventEmitter {
   private timer: NodeJS.Timeout | undefined;
   private inflight = new Map<string, Promise<void>>();
   private prFieldsOk = true;
+  /** Demo mode: fixed made-up data, never calls gh. */
+  private demo = false;
+
+  setDemo(issues: Issue[], prs: PullRequest[]): void {
+    this.demo = true;
+    if (this.timer) clearInterval(this.timer);
+    this.issues.clear();
+    this.prs.clear();
+    for (const i of issues) this.issues.set(i.repoId, [...(this.issues.get(i.repoId) ?? []), i]);
+    for (const p of prs) this.prs.set(p.repoId, [...(this.prs.get(p.repoId) ?? []), p]);
+    for (const id of new Set([...issues.map((i) => i.repoId), ...prs.map((p) => p.repoId)])) this.fetchedAt.set(id, Date.now());
+    this.status = { available: true, user: 'alex', lastFetchAt: Date.now(), fetched: [...this.fetchedAt.keys()] };
+    this.emit('status');
+    this.emit('change');
+  }
 
   async init(refreshSec: number): Promise<void> {
     if (!which('gh')) {
@@ -83,6 +99,7 @@ export class GitHubService extends EventEmitter {
 
   /** Repos that have a GitHub remote; new ones are fetched right away. */
   setRepos(targets: RepoTarget[]): void {
+    if (this.demo) return;
     for (const t of targets) {
       if (!this.targets.has(t.id)) {
         this.targets.set(t.id, t);
@@ -92,11 +109,13 @@ export class GitHubService extends EventEmitter {
   }
 
   async refreshAll(): Promise<void> {
+    if (this.demo) return;
     if (!this.status.available) return;
     await Promise.all([...this.targets.keys()].map((id) => this.refresh(id)));
   }
 
   refresh(repoId: string): Promise<void> {
+    if (this.demo) return Promise.resolve();
     const existing = this.inflight.get(repoId);
     if (existing) return existing;
     const p = this.doRefresh(repoId).finally(() => this.inflight.delete(repoId));
@@ -111,7 +130,7 @@ export class GitHubService extends EventEmitter {
     this.emit('status');
     const repo = repoArg(t.github);
     const [iss, pr] = await Promise.all([
-      gh(['issue', 'list', '--repo', repo, '--state', 'open', '--limit', '300', '--json', 'number,title,state,url,labels,assignees,updatedAt,author']),
+      gh(['issue', 'list', '--repo', repo, '--state', 'open', '--limit', '300', '--json', 'number,title,state,url,labels,assignees,updatedAt,author,milestone']),
       this.fetchPrs(repo),
     ]);
     if (iss.ok) {
@@ -166,11 +185,12 @@ export class GitHubService extends EventEmitter {
 
   /** Look up a single issue (closed ones are not in the open list). */
   async fetchIssue(repoId: string, number: number): Promise<Issue | null> {
+    if (this.demo) return null;
     const id = `${repoId}#${number}`;
     if (this.extra.has(id)) return this.extra.get(id) ?? null;
     const t = this.targets.get(repoId);
     if (!t || !this.status.available) return null;
-    const r = await gh(['issue', 'view', String(number), '--repo', repoArg(t.github), '--json', 'number,title,state,url,labels,assignees,updatedAt,author']);
+    const r = await gh(['issue', 'view', String(number), '--repo', repoArg(t.github), '--json', 'number,title,state,url,labels,assignees,updatedAt,author,milestone']);
     const issue = r.ok ? mapIssue(repoId, safeParse(r.out) ?? {}) : null;
     // gh issue view also answers for pull requests: those are not issues
     this.extra.set(id, issue && issue.title && !issue.url.includes('/pull/') ? issue : null);

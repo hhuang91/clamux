@@ -10,7 +10,7 @@
  *   clamux plugin install [--yes]                                add the Claude Code plugin (hooks + messaging)
  *   clamux msg peers | send <handle> <text>                      message sessions from a shell
  */
-import { existsSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -20,10 +20,11 @@ import { startLocalServer } from './agent/localServer.js';
 import { HubClient } from './agent/remote.js';
 import { Hub, type AgentConn } from './hub/hub.js';
 import { startServer } from './hub/server.js';
+import { startDemo } from './hub/demo.js';
 import { autostartVbs } from './autostart.js';
 import { installPlugin, writePlugin } from './plugin.js';
 import { PROTOCOL_VERSION } from './shared/protocol.js';
-import { claudeDir, clamuxHome, loadConfig, saveConfig, VERSION, type ClamuxConfig } from './util/config.js';
+import { claudeDir, clamuxHome, loadConfig, newToken, saveConfig, VERSION, type ClamuxConfig } from './util/config.js';
 import { launchDetached, run, which } from './util/exec.js';
 import { logger } from './util/log.js';
 
@@ -112,7 +113,32 @@ function stayAlive(): void {
   process.on('uncaughtException', (err) => log.error('unexpected error (still running)', err));
 }
 
+/**
+ * A hub full of made-up machines, repos, issues and sessions (for trying the UI and for
+ * screenshots). Uses a throwaway data folder; never reads ~/.claude, git or gh.
+ */
+async function cmdDemo(args: Args): Promise<void> {
+  const port = Number(str(args.port) ?? 7390);
+  const dataDir = mkdtempSync(path.join(os.tmpdir(), 'clamux-demo-'));
+  const token = newToken();
+  const hub = new Hub({ dataDir, machineId: 'demo-studio', port, host: '127.0.0.1', token, bundleAvailable: false });
+  const server = await startServer(hub, { port, host: '127.0.0.1', token, webDir: webDir(), bundlePath: undefined, dev: !!args.dev });
+  startDemo(hub);
+  const url = `http://127.0.0.1:${port}`;
+  console.log(`
+  [1m[38;5;209m◆ clamux[0m ${VERSION}  demo with made-up data
+    UI        ${url}
+`);
+  if (args.open) openBrowser(url);
+  onExit(() => {
+    hub.stop();
+    server.close();
+    rmSync(dataDir, { recursive: true, force: true });
+  });
+}
+
 async function cmdHub(args: Args): Promise<void> {
+  if (args.demo) return cmdDemo(args);
   stayAlive();
   const cfg = loadConfig();
   if (str(args.label)) {
@@ -314,6 +340,7 @@ async function main(): Promise<void> {
     console.log(`clamux ${VERSION}
 
   clamux hub [--port 7370] [--lan] [--open]     run the command center (UI + this machine's agent)
+  clamux hub --demo [--port 7390]               try the UI with made-up machines, repos and sessions
   clamux agent --hub <url> --token <token>      run the helper on another machine
   clamux token                                  print the pairing command for another machine
   clamux status | doctor                        check what is running / what is missing

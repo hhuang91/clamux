@@ -228,6 +228,14 @@ export class Launcher {
     return argv.join(' ');
   }
 
+  /** Open a file with its default app on this machine. */
+  async openFile(p: string): Promise<void> {
+    if (!existsSync(p) || statSync(p).isDirectory()) throw new Error(`file not found: ${p}`);
+    if (process.platform === 'win32') await launchDetached('explorer.exe', [p]);
+    else if (process.platform === 'darwin') await launchDetached('open', [p]);
+    else await launchDetached('xdg-open', [p]);
+  }
+
   async openFolder(p: string): Promise<void> {
     assertDir(p);
     if (process.platform === 'win32') await launchDetached('explorer.exe', [p]);

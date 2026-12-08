@@ -1,6 +1,6 @@
 // Screenshot the clamux UI with headless Edge / Chrome over the DevTools protocol.
 //   node scripts/screenshot.mjs --url "http://127.0.0.1:7370/#map" --out shot.png
-//     [--width 1720] [--height 1080] [--wait 5000] [--dark] [--js "<snippet run before the shot>"]
+//     [--width 1720] [--height 1080] [--wait 5000] [--dark | --light] [--js "<snippet run before the shot>"]
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -58,8 +58,16 @@ try {
     }
   });
   const send = (method, params = {}) => new Promise((r) => (pending.set(++id, r), ws.send(JSON.stringify({ id, method, params }))));
+  // surface page errors (a crashed render otherwise just looks blank)
+  ws.on('message', (d) => {
+    const m = JSON.parse(String(d));
+    if (m.method === 'Runtime.exceptionThrown') console.error('page error:', m.params.exceptionDetails?.exception?.description ?? m.params.exceptionDetails?.text);
+    if (m.method === 'Runtime.consoleAPICalled' && m.params.type === 'error') console.error('console.error:', m.params.args.map((x) => x.value ?? x.description ?? '').join(' ').slice(0, 600));
+  });
+  await send('Runtime.enable');
   await send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false });
   if (args.dark) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'dark' }] });
+  if (args.light) await send('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: 'light' }] });
   await send('Page.navigate', { url: args.url });
   await sleep(Number(args.wait ?? 5000));
   if (typeof args.js === 'string') {

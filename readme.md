@@ -1,6 +1,15 @@
-# ClaMux: **Cla**ude **Mu**ltiple**x**er
+<p align="center"><img src="docs/images/logo.svg" width="72" height="72" alt="ClaMux logo"></p>
 
-A command center for every Claude Code session you run, across repos, worktrees and machines.
+<h1 align="center">ClaMux</h1>
+
+<p align="center"><b><ins>Cla</ins></b>ude&nbsp;<b><ins>Mu</ins></b>ltiple<b><ins>x</ins></b>er</p>
+
+<p align="center">A command center for every Claude Code session you run, across repos, worktrees and machines.</p>
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/images/map-dark.png">
+  <img src="docs/images/map.png" alt="The clamux map: machines, repos, worktrees and sessions with live status, linked issues and PRs, and dashed links between sessions and across machines">
+</picture>
 
 You keep using `claude` in your terminals exactly as before. clamux watches them and shows:
 
@@ -16,18 +25,47 @@ You keep using `claude` in your terminals exactly as before. clamux watches them
   idle ones.
 - **Issues**: every open GitHub issue of your repos, which sessions on which machines work on
   it, conflict warnings when two places work on the same issue, and **Start** to spin up a
-  worktree + session for an issue.
+  worktree + session for an issue. Each repo's list folds away and has quick filters
+  (assignee, milestone, label); the issue count on a repo in the map jumps straight to that
+  repo's list. Open PRs show where their branch is checked out.
 - **Sessions**: full history grouped by folder (worktree + sub-folder), searchable, each with
   Resume. Never again "which folder did I start that session in?".
 - **Session details**: Claude's own "while you were away" summary, the todo list, current
-  tool, context size, cache countdown, peer name, Remote Control link, issue, connections, and
-  the recent conversation.
+  tool, context size, cache countdown, peer name, Remote Control link, issue, connections,
+  artifacts, and the recent conversation.
+- **Chat**: **Message** opens a chat window on the session: its whole history, scrollable
+  and paged back to the first prompt (your prompts, Claude's replies, tool runs folded into
+  one line, files and plans it shared, messages from you and other sessions). What you type
+  reaches the session as a clamux message, waking it if it is idle (needs the plugin). A
+  message still in the queue can be cancelled, and the window says why a session is not
+  listening and what fixes it.
+- **Artifacts**: files Claude sends you, documents and images it writes, pages it publishes on
+  claude.ai and plans it proposes are collected per session, with thumbnails, a preview in the
+  browser (images, Markdown, text), and **Open** with the default app on the machine the file
+  is on. They also appear in the chat at the point where they were made.
 - **Actions**: open a terminal in the session's folder, resume a session in the right folder,
-  start a session (optionally in a new worktree for an issue, named so other sessions can find
-  it), open the folder, open in VS Code.
+  start a session (in a new worktree for an issue, or in an existing worktree on its branch, a
+  new branch or another one; named so other sessions can find it), open the folder, open in VS
+  Code. A branch checked out in another worktree is refused up front, with the reason.
 - **Session-to-session messaging** (with the plugin): connect two sessions from the UI and
   they get introduced; sessions message each other with `clamux-msg send <handle> "…"`, across
   machines, and idle sessions wake up to read it.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/issues.png" alt="Issues view: one section per repo with quick filters for assignee, milestone and label, and the sessions working on each issue"></td>
+    <td width="50%"><img src="docs/images/chat.png" alt="Chat window on a session: replies, folded tool runs, a message from another session, a shared chart"></td>
+  </tr>
+  <tr>
+    <td>Issues per repo, with quick filters and who works on what</td>
+    <td>Chat with a session, including what it shared</td>
+  </tr>
+</table>
+
+<img src="docs/images/session.png" alt="Session details: current tool, plan progress, prompt cache, where it runs and how to resume it, artifacts with previews, linked issue">
+
+<sub>The screenshots come from `clamux hub --demo`, which runs the UI on made-up machines, repos
+and issues.</sub>
 
 ## Quick start (the PC that runs the command center)
 
@@ -56,6 +94,10 @@ permission it asks for), when turns end and when sessions exit cleanly, plus the
 own session registry and transcripts. In sessions that were already running, type
 `/reload-plugins`. Remove it any time with `claude plugin disable clamux@clamux`.
 
+After updating clamux, run `clamux plugin install` again (on each machine) to update the plugin,
+then `/reload-plugins` in running sessions. The session details show when a session still runs
+an older plugin.
+
 ## More machines
 
 On the hub PC, restart with `clamux hub --lan` (allow Node through the firewall), then run
@@ -77,6 +119,7 @@ a LAN one; set `CLAMUX_ALLOWED_HOSTS=my-pc.tailnet.ts.net` on the hub to use a h
 | | |
 | --- | --- |
 | `clamux hub [--port 7370] [--lan] [--open] [--label name]` | command center + this machine's agent |
+| `clamux hub --demo [--port 7390] [--open]` | try the UI with made-up data; reads nothing of yours |
 | `clamux agent --hub <url> --token <token> [--label name]` | helper on another machine |
 | `clamux token` | pairing commands for another machine |
 | `clamux status` / `clamux doctor` | what runs here / what is missing |
@@ -92,6 +135,7 @@ attention queue · `n` new session · `[` toggle the side panel · `Esc` close.
 | --- | --- |
 | live sessions, busy / idle / waiting, peer names | `~/.claude/sessions/<pid>.json` (Claude Code's own registry) |
 | titles, prompts, current tool, todos, context size, cache TTL, away summaries, SendMessage traffic | transcripts `~/.claude/projects/*/<id>.jsonl`, tailed incrementally |
+| artifacts: files sent to you, documents written, claude.ai pages, plans | the same transcripts (`SendUserFile`, `Write`, `ExitPlanMode`, links in replies) |
 | permission prompts, turn ends, clean exits | plugin hooks → `127.0.0.1:7371` |
 | repos, worktrees, branches, dirty / ahead / behind | `git` |
 | issues, PRs | `gh` on the hub machine |
@@ -114,6 +158,8 @@ does not know.
   sessions. Malformed requests and frames are answered or dropped, never fatal.
 - Agents only open terminals in folders they know (worktrees, repo checkouts, session folders)
   and never run commands the hub sends; actions are a fixed list with validated arguments.
+- Artifact previews and **Open** only work on files that the session's own transcript says it
+  shared or wrote; any other path is refused.
 - Messages between sessions arrive in Claude as "[clamux] Message from …" reminders; the plugin's
   skill tells Claude to treat them like requests from a colleague, not from you.
 
@@ -126,6 +172,12 @@ npm run build        # dist/web + dist/clamux.mjs
 ```
 
 See `docs/architecture.md` for how the pieces fit together and `CLAUDE.md` for conventions.
+To refresh the screenshots, run the demo and capture it with headless Edge or Chrome:
+
+```powershell
+node dist/clamux.mjs hub --demo
+node scripts/screenshot.mjs --url "http://127.0.0.1:7390/#map" --out docs/images/map.png --width 1600 --height 1000 --light
+```
 
 ## License
 

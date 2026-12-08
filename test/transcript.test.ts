@@ -152,3 +152,58 @@ describe('summarizeTool', () => {
     expect(summarizeTool('WebFetch', { url: 'https://example.com/a' })).toBe('example.com/a');
   });
 });
+
+describe('clamux messages and artifacts', () => {
+  const delivered =
+    '<task-notification>\n<summary>Stop hook feedback</summary>\n</task-notification>\n<system-reminder>\nStop hook blocking error from command "SessionStart:resume": [clamux] Message from the user, sent from the clamux dashboard:\n\nThe lab machine sessions do not show up.\n(You are "web-1a". `clamux-msg peers` lists every session clamux knows about.)\n\n</system-reminder>';
+
+  it('parses messages clamux delivered as hook output', async () => {
+    const { parseClamuxMessages } = await import('../src/agent/transcriptParse.js');
+    expect(parseClamuxMessages(delivered)).toEqual([{ from: 'the user, sent from the clamux dashboard', text: 'The lab machine sessions do not show up.' }]);
+    const two =
+      '[clamux] Message from the Claude session "api-2b" (API work) on LAPTOP, app @ main, folder C:\dev\app:\n\nfirst\n\nReply with: clamux-msg send api-2b "<your reply>"\n(You are "web-1a". x)\n\n-----\n\n[clamux] Message from the user, sent from the clamux dashboard:\n\nsecond';
+    expect(parseClamuxMessages(two).map((m) => m.text)).toEqual(['first', 'second']);
+    expect(parseClamuxMessages(two)[0]!.from).toContain('"api-2b"');
+    expect(parseClamuxMessages('nothing here')).toEqual([]);
+  });
+
+  it('shows delivered messages in the conversation and never counts them as prompts', () => {
+    const entries = [{ ...base, type: 'user', timestamp: at(1), origin: { kind: 'task-notification' }, message: { role: 'user', content: delivered } }];
+    expect(toConversation(entries)).toEqual([{ kind: 'clamux', from: 'the user, sent from the clamux dashboard', text: 'The lab machine sessions do not show up.', at: Date.parse(at(1)) }]);
+    expect(feed(entries).promptCount).toBe(0);
+  });
+
+  it('collects shared files, written documents, published pages and plans', () => {
+    const m = feed([
+      {
+        ...base,
+        type: 'assistant',
+        timestamp: at(1),
+        message: {
+          content: [
+            { type: 'tool_use', id: 'a', name: 'SendUserFile', input: { files: ['C:\\out\\chart.png', 'C:\\out\\table.png'], caption: 'Results' } },
+            { type: 'tool_use', id: 'b', name: 'Write', input: { file_path: 'C:\\repo\\docs\\report.md', content: '# R' } },
+            { type: 'tool_use', id: 'c', name: 'Write', input: { file_path: 'C:\\repo\\src\\app.ts', content: 'x' } },
+            { type: 'tool_use', id: 'd', name: 'ExitPlanMode', input: { plan: '## Ship the cart\n1. a' } },
+          ],
+        },
+      },
+      { ...base, type: 'user', timestamp: at(2), message: { content: [{ type: 'tool_result', tool_use_id: 'z', content: [{ type: 'text', text: 'published: https://claude.ai/artifact/AbC123' }] }] } },
+      { ...base, type: 'assistant', timestamp: at(3), message: { content: [{ type: 'text', text: 'See https://claude.ai/artifact/AbC123 and https://claude.ai/public/artifacts/Zz9' }] } },
+    ]);
+    const kinds = m.artifacts.map((a) => `${a.kind}:${a.path ?? a.url ?? a.title}`);
+    expect(kinds).toEqual([
+      'file:C:\\out\\chart.png',
+      'file:C:\\out\\table.png',
+      'file:C:\\repo\\docs\\report.md',
+      'plan:Ship the cart',
+      'link:https://claude.ai/artifact/AbC123',
+      'link:https://claude.ai/public/artifacts/Zz9',
+    ]);
+    expect(m.artifacts[0]).toMatchObject({ title: 'Results', source: 'SendUserFile' });
+    const convo = toConversation([
+      { ...base, type: 'assistant', timestamp: at(1), message: { content: [{ type: 'tool_use', id: 'a', name: 'SendUserFile', input: { files: ['C:\\out\\chart.png'], caption: 'Results' } }] } },
+    ]);
+    expect(convo).toEqual([{ kind: 'artifact', files: ['C:\\out\\chart.png'], text: 'Results', at: Date.parse(at(1)) }]);
+  });
+});

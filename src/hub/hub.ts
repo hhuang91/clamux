@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
-import type { AgentDelta, AgentEntities, AgentEvent, AgentHello, HubToUi, PeerInfo } from '../shared/protocol.js';
+import type { AgentDelta, AgentEntities, AgentEvent, AgentHello, ConversationItem, ConversationPage, HubToUi, PeerInfo } from '../shared/protocol.js';
 import type {
   ClamuxMessage,
   CollectionName,
@@ -524,6 +524,41 @@ export class Hub extends EventEmitter {
     this.queueUpsert('messages', [msg]);
   }
 
+  /** Take an undelivered message out of the queue (the hub's and the target agent's). */
+  async cancelMessage(id: string): Promise<ClamuxMessage> {
+    const msg = this.store.data.messages.find((m) => m.id === id);
+    if (!msg) throw new Error('unknown message');
+    if (msg.state === 'cancelled') return msg;
+    if (msg.state === 'delivered') throw new Error('already delivered: the session has it');
+    const target = this.sessions.get(msg.to);
+    if (msg.handedOff && target) {
+      const r = await this.cancelAtAgent(msg, target.machineId, target.sessionId);
+      if (r === 'delivered') {
+        this.markDelivered(msg.id);
+        throw new Error('too late: the session picked it up just now');
+      }
+      msg.cancelPending = r === 'unconfirmed' || undefined;
+    }
+    msg.state = 'cancelled';
+    msg.cancelledAt = Date.now();
+    msg.error = undefined;
+    this.store.addMessage(msg);
+    this.queueUpsert('messages', [msg]);
+    return msg;
+  }
+
+  /** Ask the agent holding a message to drop it. 'unconfirmed': offline, or too old to know how. */
+  private async cancelAtAgent(msg: ClamuxMessage, machineId: string, sessionId: string): Promise<'removed' | 'delivered' | 'unconfirmed'> {
+    const agent = this.agents.get(machineId);
+    if (!agent) return 'unconfirmed';
+    try {
+      const r = (await agent.call('mailbox.cancel', { sessionId, messageId: msg.id })) as { result?: string } | undefined;
+      return r?.result === 'delivered' ? 'delivered' : r?.result === 'removed' || r?.result === 'absent' ? 'removed' : 'unconfirmed';
+    } catch {
+      return 'unconfirmed';
+    }
+  }
+
   private readonly flushing = new Set<string>();
 
   /** (Re)send every undelivered message for sessions on a machine that just connected. */
@@ -533,6 +568,20 @@ export class Hub extends EventEmitter {
     try {
       const expired = Date.now() - 7 * 86_400_000;
       for (const m of [...this.store.data.messages]) {
+        // cancelled while this machine was away: make sure its agent drops it
+        if (m.state === 'cancelled' && m.cancelPending && this.sessions.get(m.to)?.machineId === machineId) {
+          const target = this.sessions.get(m.to)!;
+          const r = await this.cancelAtAgent(m, machineId, target.sessionId);
+          if (r === 'unconfirmed') continue;
+          m.cancelPending = undefined;
+          if (r === 'delivered') {
+            m.state = 'delivered';
+            m.deliveredAt = Date.now();
+          }
+          this.store.addMessage(m);
+          this.queueUpsert('messages', [m]);
+          continue;
+        }
         if (m.state !== 'queued') continue;
         if (m.at < expired) {
           m.state = 'failed';
@@ -707,10 +756,25 @@ export class Hub extends EventEmitter {
       }
       case 'session.conversation': {
         const s = this.session(p.key);
-        return this.agentFor(s.machineId).call('session.conversation', { sessionId: s.sessionId, limit: p.limit ?? 80 });
+        const limit = clampNum(p.limit, 1, 400, 80);
+        const before = typeof p.before === 'number' && Number.isFinite(p.before) && p.before >= 0 ? Math.floor(p.before) : undefined;
+        const r = await this.agentFor(s.machineId).call('session.conversation', { sessionId: s.sessionId, limit, ...(before !== undefined ? { before } : {}) });
+        // agents before 0.2 answer with a plain list and cannot page
+        return Array.isArray(r) ? ({ items: r as ConversationItem[], more: false } satisfies ConversationPage) : r;
+      }
+      case 'artifact.preview':
+      case 'artifact.open': {
+        const s = this.session(p.key);
+        const head = method === 'artifact.preview' && p.head !== undefined ? { head: clampNum(p.head, 256, 64 * 1024, 2048) } : {};
+        return this.agentFor(s.machineId).call(method, { sessionId: s.sessionId, path: String(p.path ?? ''), ...head });
       }
       case 'session.start':
         return this.startSession(p);
+      case 'worktree.branches': {
+        const wt = this.worktrees.get(String(p.worktreeId));
+        if (!wt) throw new Error('unknown worktree');
+        return this.agentFor(wt.machineId).call('git.branches', { path: wt.path });
+      }
       case 'worktree.terminal': {
         const wt = this.worktrees.get(String(p.worktreeId));
         if (!wt) throw new Error('unknown worktree');
@@ -753,6 +817,8 @@ export class Hub extends EventEmitter {
         const msg = await this.sendMessage('user', target.key, String(p.text ?? ''));
         return msg;
       }
+      case 'message.cancel':
+        return this.cancelMessage(String(p.id ?? ''));
       case 'connect':
         return this.connectSessions(String(p.a), String(p.b), typeof p.note === 'string' ? p.note : undefined);
       case 'settings.update': {
@@ -814,6 +880,18 @@ export class Hub extends EventEmitter {
     const machineId = String(p.machineId ?? '');
     const agent = this.agentFor(machineId);
     let cwd = typeof p.cwd === 'string' ? p.cwd : '';
+    if (p.checkout && typeof p.worktreeId === 'string') {
+      // an existing worktree, switched to another (or a new) branch first
+      const wt = this.worktrees.get(p.worktreeId);
+      if (!wt || wt.machineId !== machineId) throw new Error('unknown worktree');
+      const c = p.checkout as { branch?: unknown; create?: unknown; base?: unknown };
+      try {
+        await agent.call('worktree.checkout', { path: wt.path, branch: String(c.branch ?? ''), create: c.create === true, base: typeof c.base === 'string' && c.base.trim() ? c.base.trim() : undefined });
+      } catch (err) {
+        if (/unknown method/.test(String(err))) throw new Error(`clamux on ${this.machines.get(machineId)?.label ?? 'that machine'} is too old to switch branches: update it`);
+        throw err;
+      }
+    }
     if (p.worktree) {
       const w = p.worktree as { repoId: string; path: string; branch: string; base?: string; createBranch: boolean };
       const r = (await agent.call('worktree.create', w)) as { path: string };

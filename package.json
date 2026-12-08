@@ -1,6 +1,6 @@
 {
   "name": "clamux",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "ClaMux (Claude Multiplexer): a command center for every Claude Code session across your repos, worktrees and machines.",
   "type": "module",
   "private": true,

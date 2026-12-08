@@ -133,6 +133,20 @@ export interface SentMessage {
   at: number;
 }
 
+/** Something a session made for the user: a shared file, a published page, a plan. */
+export interface Artifact {
+  kind: 'file' | 'link' | 'plan';
+  /** file: path on the session's machine */
+  path?: string;
+  /** link: e.g. a published claude.ai artifact */
+  url?: string;
+  /** a caption, or a plan's first line */
+  title?: string;
+  at: number;
+  /** SendUserFile, Write, link, ExitPlanMode */
+  source: string;
+}
+
 export interface PendingNotice {
   kind: 'permission' | 'question' | 'idle' | 'error' | 'other';
   message: string;
@@ -205,6 +219,8 @@ export interface SessionInfo {
   lastTool?: ToolActivity;
   todos?: TodoItem[];
   sentMessages?: SentMessage[];
+  /** Newest last: files shared with the user, published links, plans. */
+  artifacts?: Artifact[];
   issueMentions?: number[];
   remote?: { bridgeSessionId?: string; url?: string };
   pendingNotice?: PendingNotice;
@@ -213,8 +229,28 @@ export interface SessionInfo {
   hooked?: boolean;
   /** The session can receive clamux messages right now (its mailbox hook is listening). */
   mailbox?: boolean;
+  /** Live sessions: whether clamux messages can reach it, and why not (set by agents from v0.2). */
+  plugin?: SessionPlugin;
   /** Set by the hub: the machine is offline, so this is the last known state. */
   machineOffline?: boolean;
+}
+
+/**
+ * The clamux plugin as seen from one live session.
+ * listening: its mailbox hook waits, messages arrive right away.
+ * waiting: the plugin runs in the session but its mailbox is not armed; it re-arms when a turn
+ *   ends (or a prompt is sent), and queued messages go out then.
+ * reload: the plugin was installed after the session started: /reload-plugins in it.
+ * disabled / missing: the plugin is disabled / not installed on that machine.
+ */
+export interface SessionPlugin {
+  state: 'listening' | 'waiting' | 'reload' | 'disabled' | 'missing';
+  /** Plugin version the session's hooks run (none: hooks older than 0.2, or no hooks seen). */
+  version?: string;
+  /** Version installed in the machine's Claude Code. */
+  installed?: string;
+  /** Version this clamux ships (`clamux plugin install` installs it). */
+  bundled?: string;
 }
 
 // ───────────────────────────── hub-side ─────────────────────────────
@@ -271,6 +307,7 @@ export interface Issue {
   labels: { name: string; color?: string }[];
   assignees: string[];
   author?: string;
+  milestone?: string;
   updatedAt?: number;
 }
 
@@ -307,11 +344,14 @@ export interface ClamuxMessage {
   to: string;
   text: string;
   at: number;
-  state: 'queued' | 'delivered' | 'failed';
+  state: 'queued' | 'delivered' | 'failed' | 'cancelled';
   deliveredAt?: number;
+  cancelledAt?: number;
   error?: string;
   /** The target machine's agent has the message (delivered or queued there). */
   handedOff?: boolean;
+  /** Cancelled while the agent holding it was unreachable: it is told when it reconnects. */
+  cancelPending?: boolean;
 }
 
 export interface RepoPrefs {

@@ -65,6 +65,7 @@ export function startLocalServer(agent: Agent, port: number): Promise<http.Serve
           const waiter = url.searchParams.get('waiter') ?? randomUUID();
           if (!/^[0-9a-f-]{36}$/i.test(session)) return json(res, 400, { error: 'session required' });
           req.socket.setTimeout(0);
+          agent.notePlugin(session, url.searchParams.get('v') ?? undefined);
           agent.mailbox.wait(session, waiter, res);
           return;
         }

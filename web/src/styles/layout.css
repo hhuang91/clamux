@@ -778,3 +778,22 @@
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 }
+
+.crash {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 24px;
+  padding: 14px 16px;
+  max-width: 640px;
+  border-radius: var(--r);
+  border: 1px solid color-mix(in srgb, var(--c-waiting) 35%, var(--border));
+  background: var(--tint-waiting);
+}
+.callout.warn {
+  background: color-mix(in srgb, var(--c-cache) 9%, var(--surface));
+  border-color: color-mix(in srgb, var(--c-cache) 35%, transparent);
+}
+.callout .grow > div + div {
+  margin-top: 4px;
+}

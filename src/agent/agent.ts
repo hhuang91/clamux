@@ -7,8 +7,8 @@ import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentDelta, AgentEntities, AgentEvent, PeerInfo } from '../shared/protocol.js';
-import type { MachineInfo, RepoInfo, SessionActivity, SessionInfo, SessionPresence, WorktreeInfo } from '../shared/types.js';
+import type { AgentDelta, AgentEntities, AgentEvent, BranchList, PeerInfo } from '../shared/protocol.js';
+import type { MachineInfo, RepoInfo, SessionActivity, SessionInfo, SessionPlugin, SessionPresence, WorktreeInfo } from '../shared/types.js';
 import { baseName, relativeInside } from '../shared/paths.js';
 import type { ClamuxConfig } from '../util/config.js';
 import { VERSION, clamuxHome } from '../util/config.js';
@@ -19,6 +19,8 @@ import { git, normPath, pathKey, RepoScanner, type DirMemory } from './git.js';
 import { HookIngest, type HookEnvelope } from './hooks.js';
 import { assertUuid, Launcher, logLaunch, sanitizeName, writePromptFile } from './launcher.js';
 import { Mailbox } from './mailbox.js';
+import { previewFile } from './artifacts.js';
+import { bundledPluginVersion, readPluginInstall, type PluginInstall } from './pluginState.js';
 import { SessionRegistry } from './registry.js';
 import { TranscriptIndex } from './transcripts.js';
 
@@ -32,6 +34,8 @@ interface AgentMemory {
   /** Interrupted sessions the user dismissed. */
   forgotten: Record<string, number>;
   dirs: Record<string, DirMemory>;
+  /** Sessions the clamux plugin has been heard from (hook events, mailbox polls), with its version. */
+  plugin: Record<string, { v?: string; at: number }>;
 }
 
 export interface HubLink {
@@ -80,6 +84,7 @@ export class Agent extends EventEmitter {
   private flushTimer: NodeJS.Timeout | undefined;
   private timers: NodeJS.Timeout[] = [];
   private started = false;
+  private pluginInstall: PluginInstall = { installed: false, enabled: false };
 
   constructor(readonly opts: AgentOptions) {
     super();
@@ -105,12 +110,13 @@ export class Agent extends EventEmitter {
         editor: this.launcher.hasEditor,
       },
     };
-    this.memory = new JsonStore<AgentMemory>(path.join(home, 'agent-memory.json'), { live: {}, ended: {}, forgotten: {}, dirs: {} }, 1500);
+    this.memory = new JsonStore<AgentMemory>(path.join(home, 'agent-memory.json'), { live: {}, ended: {}, forgotten: {}, dirs: {}, plugin: {} }, 1500);
     const mem = this.memory.data;
     mem.live ??= {};
     mem.ended ??= {};
     mem.forgotten ??= {};
     mem.dirs ??= {};
+    mem.plugin ??= {};
     for (const [k, v] of Object.entries(mem.dirs)) this.dirMemory.set(k, v);
     this.registry = new SessionRegistry(path.join(claudeDir, 'sessions'));
     this.transcripts = new TranscriptIndex(path.join(claudeDir, 'projects'), path.join(home, 'transcript-cache.json'));
@@ -128,6 +134,7 @@ export class Agent extends EventEmitter {
       this.markAll();
     });
     this.hooks.on('event', (sessionId: string, event: string) => {
+      this.notePlugin(sessionId, this.hooks.states.get(sessionId)?.pluginVersion);
       this.markDirty([sessionId]);
       this.onHook(sessionId, event);
     });
@@ -137,6 +144,7 @@ export class Agent extends EventEmitter {
       void this.hub?.call('message.delivered', { sessionId, machineId: this.machine.id, messageIds: ids }).catch(() => undefined);
     });
 
+    this.pluginInstall = readPluginInstall(this.opts.claudeDir);
     await this.hooks.replaySpool();
     await Promise.all([this.registry.start(), this.transcripts.start()]);
     for (const e of this.registry.entries.values()) if (e.alive) this.seenLive.add(e.sessionId);
@@ -146,6 +154,7 @@ export class Agent extends EventEmitter {
     this.markAll();
     this.flush();
     this.timers.push(setInterval(() => this.markAll(), 10_000));
+    this.timers.push(setInterval(() => this.checkPlugin(), 30_000));
     void this.repos.refreshStatusesNow();
     log.info(`watching ${this.sessions.size} sessions in ${this.repos.repos.size} repos`);
   }
@@ -353,12 +362,14 @@ export class Agent extends EventEmitter {
       lastTool: t?.lastTool,
       todos: t?.todos,
       sentMessages: t?.sentMessages.slice(-12),
+      artifacts: t?.artifacts?.length ? t.artifacts.slice(-20) : undefined,
       issueMentions: t?.issueMentions.length ? t.issueMentions.slice(0, 12) : undefined,
       remote: bridge || remoteUrl ? { bridgeSessionId: bridge, url: remoteUrl } : undefined,
       pendingNotice: noticeFresh && presence === 'live' ? notice : undefined,
       subagentsActive: this.transcripts.subagentsActive(sessionId) || undefined,
-      hooked: h ? true : undefined,
+      hooked: h || this.memory.data.plugin[sessionId] ? true : undefined,
       mailbox: this.mailbox.hasWaiter(sessionId) || undefined,
+      plugin: live ? this.pluginFor(sessionId, live.startedAt, h?.pluginVersion) : undefined,
     };
     return s;
   }
@@ -398,10 +409,17 @@ export class Agent extends EventEmitter {
         changed = true;
         rebuild.push(id);
         this.mailbox.close(id);
+        delete mem.plugin[id];
       } else if (now - mem.live[id]!.lastSeen > 14 * DAY) {
         delete mem.live[id];
         changed = true;
         rebuild.push(id);
+      }
+    }
+    for (const [id, p] of Object.entries(mem.plugin)) {
+      if (now - p.at > 30 * DAY && !this.registry.liveBySession(id)) {
+        delete mem.plugin[id];
+        changed = true;
       }
     }
     for (const [id, e] of Object.entries(mem.ended)) {
@@ -486,6 +504,47 @@ export class Agent extends EventEmitter {
     throw new Error(`not a folder clamux knows about: ${dir}`);
   }
 
+  /** The clamux plugin was heard from in a session (a hook event or a mailbox poll). */
+  notePlugin(sessionId: string, version: string | undefined): void {
+    if (!/^[0-9a-f-]{36}$/i.test(sessionId)) return;
+    const v = version && /^[\w.+-]{1,32}$/.test(version) ? version : undefined;
+    const mem = this.memory.data.plugin;
+    const prev = mem[sessionId];
+    if (prev && (prev.v === v || !v) && Date.now() - prev.at < DAY) return;
+    mem[sessionId] = { v: v ?? prev?.v, at: Date.now() };
+    this.memory.save();
+    this.markDirty([sessionId]);
+  }
+
+  /** Re-read whether the plugin is installed / enabled (the user may install it at any time). */
+  private checkPlugin(): void {
+    const next = readPluginInstall(this.opts.claudeDir);
+    const prev = this.pluginInstall;
+    if (next.installed === prev.installed && next.enabled === prev.enabled && next.version === prev.version && next.installedAt === prev.installedAt) return;
+    this.pluginInstall = next;
+    this.markAll();
+  }
+
+  /** Can clamux messages reach this live session, and if not, why. */
+  private pluginFor(sessionId: string, startedAt: number | undefined, hookVersion: string | undefined): SessionPlugin {
+    const inst = this.pluginInstall;
+    const heard = this.memory.data.plugin[sessionId];
+    // its hooks ran, or it started after the plugin was installed (so SessionStart armed them)
+    const active = !!heard || !!this.hooks.states.get(sessionId) || (!!inst.installedAt && !!startedAt && startedAt > inst.installedAt);
+    const state: SessionPlugin['state'] = this.mailbox.hasWaiter(sessionId) ? 'listening' : !inst.installed ? 'missing' : !inst.enabled ? 'disabled' : active ? 'waiting' : 'reload';
+    return { state, version: hookVersion ?? heard?.v, installed: inst.version, bundled: bundledPluginVersion() };
+  }
+
+  /** A file the session itself shared or wrote (per its transcript): the only files previews may read. */
+  private artifactPath(sessionId: string, p: unknown): string {
+    assertUuid(sessionId);
+    if (typeof p !== 'string' || !p) throw new Error('missing path');
+    const want = pathKey(p);
+    const hit = (this.transcripts.bySession(sessionId)?.meta.artifacts ?? []).find((a) => a.kind === 'file' && !!a.path && pathKey(a.path) === want);
+    if (!hit?.path) throw new Error('not a file this session shared or wrote');
+    return hit.path;
+  }
+
   async call(method: string, params: unknown): Promise<unknown> {
     const p = (params ?? {}) as Record<string, unknown>;
     switch (method) {
@@ -531,7 +590,7 @@ export class Agent extends EventEmitter {
       case 'session.conversation': {
         const id = String(p.sessionId);
         assertUuid(id);
-        return this.transcripts.conversation(id, typeof p.limit === 'number' ? p.limit : 80);
+        return this.transcripts.conversation(id, { limit: typeof p.limit === 'number' ? p.limit : 80, before: typeof p.before === 'number' ? p.before : undefined });
       }
       case 'git.refresh': {
         if (typeof p.worktreeId === 'string') {
@@ -553,6 +612,17 @@ export class Agent extends EventEmitter {
         this.markDirty([id]);
         return { ok: true };
       }
+      case 'git.branches':
+        return this.branches(this.worktreeAt(p.path));
+      case 'worktree.checkout':
+        return this.checkout(p);
+      case 'mailbox.cancel':
+        return { result: this.mailbox.cancel(String(p.sessionId ?? ''), String(p.messageId ?? '')) };
+      case 'artifact.preview':
+        return previewFile(this.artifactPath(String(p.sessionId), p.path), typeof p.head === 'number' ? p.head : undefined);
+      case 'artifact.open':
+        await this.launcher.openFile(this.artifactPath(String(p.sessionId), p.path));
+        return { ok: true };
       case 'mailbox.deliver': {
         const id = String(p.sessionId);
         const state = this.mailbox.deliver(id, { messageId: String(p.messageId), text: String(p.text), at: Date.now() });
@@ -561,6 +631,94 @@ export class Agent extends EventEmitter {
       default:
         throw new Error(`unknown method: ${method}`);
     }
+  }
+
+  /** A worktree this agent knows, by its path. */
+  private worktreeAt(p: unknown): WorktreeInfo {
+    if (typeof p !== 'string' || !p.trim()) throw new Error('missing worktree path');
+    const wt = this.repos.worktrees.get(this.repos.wtId(normPath(p.trim())));
+    if (!wt?.exists) throw new Error(`not a worktree clamux knows about: ${p}`);
+    return wt;
+  }
+
+  private async branches(wt: WorktreeInfo): Promise<BranchList> {
+    const [loc, rem] = await Promise.all([
+      git(wt.path, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)%09%(worktreepath)%09%(committerdate:unix)', 'refs/heads']),
+      git(wt.path, ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)', 'refs/remotes']),
+    ]);
+    if (!loc.ok) throw new Error(loc.err.trim() || 'could not list branches');
+    const local = loc.out
+      .split('\n')
+      .filter((l) => l.trim())
+      .slice(0, 500)
+      .map((l) => {
+        const [name, worktree, at] = l.split('\t');
+        return { name: name!.trim(), worktree: worktree?.trim() || undefined, at: at ? Number(at) * 1000 || undefined : undefined };
+      });
+    // "origin/HEAD" shortens to "origin": only real branches contain a slash
+    const remote = rem.ok ? rem.out.split('\n').map((l) => l.trim()).filter((l) => l.includes('/') && !l.endsWith('/HEAD')).slice(0, 500) : [];
+    return { current: wt.branch, local, remote };
+  }
+
+  /** The other worktree (if any) that has `branch` checked out. */
+  private async checkedOutElsewhere(wt: WorktreeInfo, branch: string): Promise<string | undefined> {
+    const r = await git(wt.path, ['worktree', 'list', '--porcelain']);
+    if (!r.ok) return undefined;
+    let current: string | undefined;
+    for (const line of r.out.split('\n')) {
+      if (line.startsWith('worktree ')) current = line.slice(9).trim();
+      else if (line.trim() === `branch refs/heads/${branch}` && current && pathKey(current) !== pathKey(wt.path)) return current;
+    }
+    return undefined;
+  }
+
+  /** Switch an existing worktree to another branch, or to a new one. */
+  private async checkout(p: Record<string, unknown>): Promise<unknown> {
+    const wt = this.worktreeAt(p.path);
+    const branch = String(p.branch ?? '').trim();
+    if (!branch || branch.startsWith('-')) throw new Error('branch name required');
+    const exists = async (ref: string) => (await git(wt.path, ['rev-parse', '--verify', '--quiet', ref])).ok;
+    if (p.create === true) {
+      if (!(await git(wt.path, ['check-ref-format', '--branch', branch])).ok) throw new Error(`invalid branch name: ${branch}`);
+      if (await exists(`refs/heads/${branch}`)) throw new Error(`a branch called "${branch}" already exists: switch to it instead, or pick another name`);
+      const base = typeof p.base === 'string' && p.base.trim() ? p.base.trim() : undefined;
+      if (base && (base.startsWith('-') || !(await exists(`${base}^{commit}`)))) throw new Error(`"${base}" is not a branch or commit (try fetching first)`);
+      // --no-track: a new branch from origin/main should not have main as its upstream
+      await this.switchBranch(wt, ['switch', '--no-track', '-c', branch, ...(base ? [base] : [])], branch);
+      return { ok: true, branch };
+    }
+    if (await exists(`refs/heads/${branch}`)) {
+      if (wt.branch === branch) return { ok: true, branch, unchanged: true };
+      const other = await this.checkedOutElsewhere(wt, branch);
+      if (other) throw new Error(branchBusy(branch, other));
+      await this.switchBranch(wt, ['switch', branch], branch);
+      return { ok: true, branch };
+    }
+    if (branch.includes('/') && (await exists(`refs/remotes/${branch}`))) {
+      // a remote branch: check it out as a local branch that tracks it
+      const name = branch.slice(branch.indexOf('/') + 1);
+      if (await exists(`refs/heads/${name}`)) throw new Error(`there is already a local branch "${name}": switch to that one instead`);
+      await this.switchBranch(wt, ['switch', '--track', branch], name);
+      return { ok: true, branch: name };
+    }
+    throw new Error(`no branch called "${branch}" in this repo (fetch first if it is new on the remote)`);
+  }
+
+  private async switchBranch(wt: WorktreeInfo, args: string[], branch: string): Promise<void> {
+    const r = await git(wt.path, args, 60_000);
+    if (!r.ok) {
+      const err = r.err.trim();
+      const busy = /already (?:checked out|used by worktree) at '([^']+)'/.exec(err);
+      if (busy) throw new Error(branchBusy(branch, busy[1]!));
+      if (/would be overwritten|commit your changes or stash them/i.test(err)) {
+        throw new Error(`this worktree has uncommitted changes that clash with "${branch}": commit or stash them first (git refuses to switch)`);
+      }
+      throw new Error(err || 'git switch failed');
+    }
+    // re-read the worktree list (its branch changed) of every clone of that repo here (usually one)
+    for (const repo of [...this.repos.repos.values()].filter((x) => x.id === wt.repoId)) await this.repos.refreshRepo(repo.commonDir, repo.mainPath);
+    await this.repos.refreshStatus(wt.id);
+    log.info(`switched ${wt.path} to ${branch}`);
   }
 
   private async createWorktree(p: Record<string, unknown>): Promise<unknown> {
@@ -590,6 +748,10 @@ export class Agent extends EventEmitter {
     log.info(`created worktree ${dest} (${branch})`);
     return { ok: true, path: dest, worktreeId: id };
   }
+}
+
+function branchBusy(branch: string, where: string): string {
+  return `branch "${branch}" is checked out in another worktree (${where}). Git lets a branch be checked out in only one worktree at a time: create a new branch instead, or switch that worktree to a different branch first.`;
 }
 
 function maxOf(...vals: (number | undefined)[]): number | undefined {

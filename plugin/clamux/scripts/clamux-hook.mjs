@@ -6,7 +6,7 @@
 import http from 'node:http';
 import { appendFileSync, mkdirSync } from 'node:fs';
 import { join } from 'node:path';
-import { agentPort, clamuxHome, readStdin } from './common.mjs';
+import { agentPort, clamuxHome, pluginVersion, readStdin } from './common.mjs';
 
 const eventArg = process.argv[2] || 'unknown';
 const SPOOLED = new Set(['SessionStart', 'SessionEnd', 'Stop', 'UserPromptSubmit']);
@@ -45,7 +45,7 @@ try {
   process.exit(0);
 }
 const event = payload.hook_event_name || eventArg;
-const body = JSON.stringify({ event, payload: slim(payload), ppid: process.ppid, socket: process.env.CLAUDE_CODE_MESSAGING_SOCKET, at: Date.now() });
+const body = JSON.stringify({ event, payload: slim(payload), ppid: process.ppid, socket: process.env.CLAUDE_CODE_MESSAGING_SOCKET, at: Date.now(), v: pluginVersion() });
 const req = http.request(
   { host: '127.0.0.1', port: agentPort(), path: '/hook', method: 'POST', headers: { 'content-type': 'application/json', 'content-length': Buffer.byteLength(body) }, timeout: 1500 },
   (res) => {

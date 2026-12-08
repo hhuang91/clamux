@@ -27,6 +27,9 @@ npm run dev         # hub with tsx watch + Vite dev server on :5173
   bundler resolution and `@shared/*`.
 - Runtime dependency budget: `ws` only. The plugin scripts must stay dependency-free and start
   fast (they run on every hook).
+- Changing anything under `plugin/`: bump the version in `plugin/clamux/.claude-plugin/plugin.json`
+  (`claude plugin update` only installs a new version). The mailbox hook is asyncRewake, so Claude
+  Code enforces its `timeout`: keep it explicit and long, and below 2147483 s (JS timer overflow).
 - Claude Code's transcript and registry formats are internal and change between versions:
   parse defensively, treat every field as optional, ignore unknown line types. Keep that
   parsing in `transcriptParse.ts` / `registry.ts` and cover it with tests.
@@ -45,4 +48,10 @@ CLAMUX_HOME=<scratch dir> node dist/clamux.mjs hub
 
 reads `~/.claude` (read-only) but keeps clamux's own state in the scratch dir.
 `node scripts/screenshot.mjs --url "http://127.0.0.1:7370/#sessions" --out shot.png` captures
-the UI with headless Edge / Chrome (`--js` runs a snippet first, `--dark` forces dark mode).
+the UI with headless Edge / Chrome (`--js` runs a snippet first, `--dark` / `--light` force a
+color scheme; page errors are printed).
+
+`node dist/clamux.mjs hub --demo` (port 7390) serves made-up machines, repos, issues and
+conversations (`src/hub/demo.ts`) and reads nothing of the user's. Use it for anything that
+leaves the machine (README images in `docs/images/`, issues, PRs): never publish screenshots of
+real sessions, repos or issues.
