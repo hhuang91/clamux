@@ -1,4 +1,4 @@
-import { memo, useMemo, useRef, type MouseEvent, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   AlertTriangle,
@@ -470,16 +470,19 @@ function MachineLane({ lane }: { lane: Lane }) {
   const m = lane.machine;
   const now = useStore((st) => st.now);
   const recentHours = useStore((st) => st.settings.recentHours);
+  const collapsed = useStore((st) => !!st.collapsedLanes[m.id]);
   const empty = !lane.repos.length && !lane.folders.length;
+  const sessionCount = lane.repos.reduce((n, r) => n + r.groups.reduce((k, g) => k + g.sessions.length, 0), 0) + lane.folders.reduce((n, f) => n + f.sessions.length, 0);
   return (
-    <section className={`lane${m.online ? '' : ' offline'}`} style={{ ['--hue' as string]: m.hue }}>
+    <section id={`lane-${m.id}`} className={`lane${m.online ? '' : ' offline'}${collapsed ? ' collapsed' : ''}`} style={{ ['--hue' as string]: m.hue }}>
       <div className="lane-head">
-        <div className="lane-badge" title={`${m.hostname} · ${m.platform} · clamux ${m.agentVersion}`}>
+        <button className="lane-badge" title={`${collapsed ? 'Show' : 'Fold'} ${m.label} · ${m.hostname} · ${m.platform} · clamux ${m.agentVersion}`} onClick={() => ui.toggleLane(m.id)}>
+          {collapsed ? <ChevronRight size={14} className="lane-chevron" /> : <ChevronDown size={14} className="lane-chevron" />}
           <MachineIcon platform={m.platform} />
           {m.label}
           {m.isHub && <small>this PC</small>}
           {!m.online && <small>offline · seen {ago(m.lastSeen, now)} ago</small>}
-        </div>
+        </button>
         {lane.counts.working > 0 && (
           <span className="chip" style={{ color: 'var(--c-working)' }}>
             <StatusDot tone="working" /> {lane.counts.working} working
@@ -498,16 +501,44 @@ function MachineLane({ lane }: { lane: Lane }) {
           </button>
         )}
       </div>
-      <div className="lane-body">
-        {lane.repos.map((rg) => (
-          <RepoBlock key={rg.key} rg={rg} />
-        ))}
-        {lane.folders.map((f) => (
-          <FolderBlock key={f.key} f={f} machineId={m.id} />
-        ))}
-        {empty && <div className="lane-empty">No Claude sessions on {m.label} in the last {recentHours} hours.</div>}
-      </div>
+      {collapsed ? (
+        <button className="lane-folded" onClick={() => ui.toggleLane(m.id)}>
+          {plural(lane.repos.length + lane.folders.length, 'folder')} · {plural(sessionCount, 'session')} on the map · show
+        </button>
+      ) : (
+        <div className="lane-body">
+          {lane.repos.map((rg) => (
+            <RepoBlock key={rg.key} rg={rg} />
+          ))}
+          {lane.folders.map((f) => (
+            <FolderBlock key={f.key} f={f} machineId={m.id} />
+          ))}
+          {empty && <div className="lane-empty">No Claude sessions on {m.label} in the last {recentHours} hours.</div>}
+        </div>
+      )}
     </section>
+  );
+}
+
+/** One chip per machine at the top of the map: where everything is, and a jump to it. */
+function MachineBar({ lanes }: { lanes: Lane[] }) {
+  if (lanes.length < 2) return null;
+  return (
+    <nav className="machine-bar" aria-label="Machines">
+      {lanes.map((l) => {
+        const m = l.machine;
+        return (
+          <button key={m.id} className={`machine-chip${m.online ? '' : ' offline'}`} style={{ ['--hue' as string]: m.hue }} onClick={() => ui.focusLane(m.id)} title={`Jump to ${m.label}`}>
+            <span className="swatch" />
+            <MachineIcon platform={m.platform} size={13} />
+            <b>{m.label}</b>
+            {m.online ? <span className="muted">{l.counts.live} live</span> : <span className="muted">offline</span>}
+            {l.counts.working > 0 && <StatusDot tone="working" title={`${l.counts.working} working`} />}
+            {l.counts.waiting > 0 && <span className="chip danger">{l.counts.waiting}</span>}
+          </button>
+        );
+      })}
+    </nav>
   );
 }
 
@@ -593,9 +624,54 @@ function useEdges(lanes: Lane[]): EdgeSpec[] {
 
 // ───────────────────────────── view ─────────────────────────────
 
+/** Is the element fully inside the scroll container's visible area? */
+function inView(el: Element, scroller: Element): boolean {
+  const r = el.getBoundingClientRect();
+  const v = scroller.getBoundingClientRect();
+  return r.top >= v.top + 40 && r.bottom <= v.bottom - 8 && r.left >= v.left && r.right <= v.right;
+}
+
+/**
+ * Keep the map in step with the rest of the UI: picking a session anywhere (side panel, search,
+ * notification, link) scrolls the map to its card and flashes it; the machine bar scrolls to a lane.
+ */
+function useMapFocus(scrollRef: RefObject<HTMLDivElement | null>, registry: ReturnType<typeof useCreateRegistry>) {
+  const selected = useStore((s) => s.selected);
+  const laneFocus = useStore((s) => s.laneFocus);
+  const machineOfSelected = useStore((s) => (s.selected ? s.sessions[s.selected]?.machineId : undefined));
+  const laneCollapsed = useStore((s) => (machineOfSelected ? !!s.collapsedLanes[machineOfSelected] : false));
+
+  useEffect(() => {
+    if (!laneFocus) return;
+    const t = setTimeout(() => document.getElementById(`lane-${laneFocus.id}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 30);
+    return () => clearTimeout(t);
+  }, [laneFocus]);
+
+  useEffect(() => {
+    if (!selected) return;
+    // a folded lane opens first; this effect runs again once it has rendered
+    if (machineOfSelected && laneCollapsed) {
+      ui.toggleLane(machineOfSelected);
+      return;
+    }
+    const t = setTimeout(() => {
+      const el = registry.get(`s:${selected}`);
+      const scroller = scrollRef.current;
+      if (!el || !scroller) return;
+      if (!inView(el, scroller)) el.scrollIntoView({ behavior: 'smooth', block: 'center', inline: 'nearest' });
+      el.classList.remove('flash');
+      void el.offsetWidth; // restart the animation
+      el.classList.add('flash');
+    }, 60);
+    return () => clearTimeout(t);
+  }, [selected, machineOfSelected, laneCollapsed, registry, scrollRef]);
+}
+
 export function MapView() {
   const registry = useCreateRegistry();
   const canvasRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
+  useMapFocus(scrollRef, registry);
   const st = useStore(
     useShallow((s) => ({
       machines: s.machines,
@@ -614,8 +690,9 @@ export function MapView() {
   const edges = useEdges(lanes);
   const conflicts = edges.filter((e) => e.kind === 'conflict').length;
   return (
-    <div className="map-scroll">
+    <div className="map-scroll" ref={scrollRef}>
       <div className="map" ref={canvasRef}>
+        <MachineBar lanes={lanes} />
         <div className="map-toolbar">
           <h1>Map</h1>
           <div className="legend">

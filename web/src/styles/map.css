@@ -569,3 +569,109 @@
     display: none;
   }
 }
+
+/* ───────────── machine bar, folding, focus ───────────── */
+.machine-bar {
+  position: sticky;
+  top: 0;
+  left: 26px;
+  z-index: 5;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  width: max-content;
+  max-width: calc(100vw - var(--rail-w) - 60px);
+  margin: -6px 0 14px;
+  padding: 8px 0;
+}
+.rail-closed .machine-bar {
+  max-width: calc(100vw - 60px);
+}
+.machine-chip {
+  --lane-color: hsl(var(--hue, 212) 58% 52%);
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 30px;
+  padding: 0 11px 0 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  box-shadow: var(--shadow-1);
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.machine-chip:hover {
+  border-color: var(--lane-color);
+  box-shadow: var(--shadow-2);
+}
+.machine-chip b {
+  color: var(--text);
+  font-weight: 650;
+}
+.machine-chip .swatch {
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--lane-color);
+}
+.machine-chip svg {
+  color: var(--lane-color);
+}
+.machine-chip.offline {
+  opacity: 0.7;
+}
+.machine-chip .chip {
+  height: 18px;
+  padding: 0 6px;
+}
+button.lane-badge {
+  cursor: pointer;
+  color: inherit;
+}
+button.lane-badge:hover {
+  border-color: var(--lane-color);
+}
+.lane-chevron {
+  color: var(--text-3);
+  margin-right: -2px;
+}
+.lane.collapsed {
+  margin-bottom: 18px;
+}
+.lane-folded {
+  margin-left: 8px;
+  padding: 8px 14px;
+  border-radius: var(--r);
+  border: 1px dashed color-mix(in srgb, var(--lane-color) 45%, var(--border-strong));
+  background: color-mix(in srgb, var(--surface) 70%, transparent);
+  color: var(--text-3);
+  font-size: 12.5px;
+}
+.lane-folded:hover {
+  color: var(--text-2);
+  border-style: solid;
+}
+.session.flash {
+  animation: flash 1.6s var(--ease);
+}
+@keyframes flash {
+  0%,
+  35% {
+    box-shadow:
+      0 0 0 4px color-mix(in srgb, var(--accent) 45%, transparent),
+      var(--shadow-2);
+  }
+  100% {
+    box-shadow:
+      0 0 0 3px var(--accent-soft),
+      var(--shadow-2);
+  }
+}
+/* leave room for the sticky machine bar when jumping to a lane or a card */
+.lane {
+  scroll-margin-top: 58px;
+}
+.session {
+  scroll-margin: 70px 0;
+}

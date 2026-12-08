@@ -75,6 +75,10 @@ export interface Store extends Records {
   expandedRepos: Record<string, boolean>;
   expandedPast: Record<string, boolean>;
   collapsedGroups: Record<string, boolean>;
+  /** Machine lanes folded on the map. */
+  collapsedLanes: Record<string, boolean>;
+  /** A request to bring a machine's lane into view (from the machine bar or the side panel). */
+  laneFocus?: { id: string; at: number };
   now: number;
 }
 
@@ -93,7 +97,7 @@ function toRecord<T>(list: T[]): Record<string, T> {
 
 const saved = (() => {
   try {
-    return JSON.parse(localStorage.getItem('clamux.ui') ?? '{}') as Partial<Pick<Store, 'view' | 'railOpen' | 'expandedRepos' | 'collapsedGroups'>>;
+    return JSON.parse(localStorage.getItem('clamux.ui') ?? '{}') as Partial<Pick<Store, 'view' | 'railOpen' | 'expandedRepos' | 'collapsedGroups' | 'collapsedLanes'>>;
   } catch {
     return {};
   }
@@ -120,12 +124,22 @@ export const useStore = create<Store>(() => ({
   expandedRepos: saved.expandedRepos ?? {},
   expandedPast: {},
   collapsedGroups: saved.collapsedGroups ?? {},
+  collapsedLanes: saved.collapsedLanes ?? {},
   now: Date.now(),
 }));
 
 useStore.subscribe((s, prev) => {
-  if (s.view !== prev.view || s.railOpen !== prev.railOpen || s.expandedRepos !== prev.expandedRepos || s.collapsedGroups !== prev.collapsedGroups) {
-    localStorage.setItem('clamux.ui', JSON.stringify({ view: s.view, railOpen: s.railOpen, expandedRepos: s.expandedRepos, collapsedGroups: s.collapsedGroups }));
+  if (
+    s.view !== prev.view ||
+    s.railOpen !== prev.railOpen ||
+    s.expandedRepos !== prev.expandedRepos ||
+    s.collapsedGroups !== prev.collapsedGroups ||
+    s.collapsedLanes !== prev.collapsedLanes
+  ) {
+    localStorage.setItem(
+      'clamux.ui',
+      JSON.stringify({ view: s.view, railOpen: s.railOpen, expandedRepos: s.expandedRepos, collapsedGroups: s.collapsedGroups, collapsedLanes: s.collapsedLanes }),
+    );
   }
 });
 
@@ -196,6 +210,10 @@ export const ui = {
   toggleRepo: (key: string) => useStore.setState((s) => ({ expandedRepos: { ...s.expandedRepos, [key]: !s.expandedRepos[key] } })),
   togglePast: (key: string) => useStore.setState((s) => ({ expandedPast: { ...s.expandedPast, [key]: !s.expandedPast[key] } })),
   toggleGroup: (key: string) => useStore.setState((s) => ({ collapsedGroups: { ...s.collapsedGroups, [key]: !s.collapsedGroups[key] } })),
+  toggleLane: (machineId: string) => useStore.setState((s) => ({ collapsedLanes: { ...s.collapsedLanes, [machineId]: !s.collapsedLanes[machineId] } })),
+  /** Show the map scrolled to a machine's lane (expanding it if folded). */
+  focusLane: (machineId: string) =>
+    useStore.setState((s) => ({ view: 'map', collapsedLanes: { ...s.collapsedLanes, [machineId]: false }, laneFocus: { id: machineId, at: Date.now() } })),
 };
 
 // ───────────── deep links: #map | #issues | #sessions, plus &s=<session key> ─────────────

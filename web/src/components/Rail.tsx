@@ -152,7 +152,15 @@ export function Rail() {
       </div>
       <div className="rail-foot">
         {machines.map((m) => (
-          <div key={m.id} className="machine-row" title={`${m.hostname} · ${m.platform}${m.address ? ` · ${m.address}` : ''}`}>
+          <div
+            key={m.id}
+            className="machine-row"
+            role="button"
+            tabIndex={0}
+            onClick={() => ui.focusLane(m.id)}
+            onKeyDown={(e) => e.key === 'Enter' && ui.focusLane(m.id)}
+            title={`Show ${m.label} on the map · ${m.hostname} · ${m.platform}${m.address ? ` · ${m.address}` : ''}`}
+          >
             <span className="swatch" style={{ background: hueColor(m.hue) }} />
             <span className="ellipsis" style={{ fontWeight: 600 }}>
               {m.label}
