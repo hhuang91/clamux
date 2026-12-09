@@ -385,7 +385,7 @@ export function Drawer() {
     <div className={`drawer${open ? ' open' : ''}`} role="complementary" aria-label="Session details">
       <div className="drawer-head">
         <div className="drawer-title">
-          <span style={{ marginTop: 7 }}>
+          <span style={{ display: 'flex', marginTop: 7 }}>
             <StatusDot tone={status.tone} title={status.label} />
           </span>
           <TitleEditor s={s} />

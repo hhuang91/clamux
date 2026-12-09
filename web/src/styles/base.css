@@ -162,6 +162,9 @@ pre,
 .dot {
   --tone: var(--c-unknown);
   position: relative;
+  /* sized in a line of text too (an inline span would drop its width: no dot, or a ring as a bar) */
+  display: inline-block;
+  vertical-align: middle;
   flex: none;
   width: 9px;
   height: 9px;
