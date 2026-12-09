@@ -338,7 +338,8 @@ export class Hub extends EventEmitter {
     };
     const wt = s.worktreeId ? this.worktrees.get(s.worktreeId) : undefined;
     const branch = wt?.branch ?? s.gitBranch;
-    const pr = branch ? this.github.prs.get(repoId)?.find((p) => p.headRefName === branch) : undefined;
+    const prs = branch ? (this.github.prs.get(repoId) ?? []).filter((p) => p.headRefName === branch) : [];
+    const pr = prs.find((p) => p.state === 'OPEN') ?? prs[0];
     for (const n of pr?.closingIssues ?? []) add(n, 'pr', 0.95);
     for (const h of issueNumbersFromBranch(branch)) add(h.number, 'branch', h.confidence);
     if (wt && !wt.isMain) for (const h of issueNumbersFromFolder(baseName(wt.path))) add(h.number, 'folder', h.confidence);

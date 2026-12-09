@@ -118,7 +118,7 @@ function RepoSection({ repo, query, filter, work, conflicts }: { repo: Repo; que
   );
   const [showAll, setShowAll] = useState(false);
   const open = Object.values(issues).filter((i) => i.repoId === repo.id && i.state === 'OPEN');
-  const repoPrs = Object.values(prs).filter((p) => p.repoId === repo.id);
+  const repoPrs = Object.values(prs).filter((p) => p.repoId === repo.id && p.state === 'OPEN');
   const needle = query.trim().toLowerCase();
   const list = open
     .filter((i) => {

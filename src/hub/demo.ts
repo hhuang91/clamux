@@ -374,6 +374,8 @@ function build(): Demo {
     pr(STOREFRONT, 493, 'Cart redesign (work in progress)', 'feat/cart-redesign', [490], true),
     pr(STOREFRONT, 488, 'Cache price rules per request', '482-checkout-latency', [482], false, 'APPROVED'),
     pr(PIPELINE, 519, 'Eval harness skeleton', '517-eval-harness', [517], true),
+    // merged yesterday: its worktree shows "merged"
+    { ...pr(STOREFRONT, 486, 'Refresh the docs landing page', 'docs/refresh', [], false, 'APPROVED'), state: 'MERGED', mergedAt: now - 20 * H, closedAt: now - 20 * H },
   ];
 
   const apiKey = `${studio.id}|${ids.api}`;

@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { Check, Copy, Laptop, Monitor, Server, X } from 'lucide-react';
-import type { SessionView } from '@shared/types';
+import { Check, Copy, GitMerge, GitPullRequest, GitPullRequestClosed, Laptop, Monitor, Server, X } from 'lucide-react';
+import type { PullRequest, SessionView } from '@shared/types';
 import { ago, agoLong, clock, copyText, duration } from '../lib/format';
-import type { Tone } from '../lib/model';
+import { movedSincePr, type Tone } from '../lib/model';
 import { toast, useStore } from '../store';
 
 export function StatusDot({ tone, title }: { tone: Tone; title?: string }) {
@@ -62,6 +62,33 @@ export function BrandMark() {
 export function MachineIcon({ platform, size = 15 }: { platform: string; size?: number }) {
   const Icon = platform === 'darwin' ? Laptop : platform === 'linux' ? Server : Monitor;
   return <Icon size={size} className="m-icon" />;
+}
+
+/** A branch's pull request: open (draft / approved), merged or closed. `head` / `last`: the worktree's commit and its latest commit, to tell when it moved on after the merge. */
+export function PrChip({ pr, head, last, prefix = '' }: { pr: PullRequest; head?: string; last?: { at: number }; prefix?: string }) {
+  const merged = pr.state === 'MERGED';
+  const closed = pr.state === 'CLOSED';
+  const done = merged || closed;
+  const moved = movedSincePr(pr, head, last);
+  const when = merged ? pr.mergedAt : closed ? pr.closedAt : undefined;
+  const title = [pr.title, merged ? `Merged${when ? ` on ${new Date(when).toLocaleDateString()}` : ''}` : closed ? 'Closed without merging' : '', moved ? 'This worktree has commits after that.' : '']
+    .filter(Boolean)
+    .join('\n');
+  return (
+    <a
+      className={`chip pr${pr.isDraft && !done ? ' draft' : ''}${merged ? ' merged' : ''}${closed ? ' closed' : ''}`}
+      href={pr.url}
+      target="_blank"
+      rel="noreferrer"
+      title={title}
+      onClick={(e) => e.stopPropagation()}
+    >
+      {merged ? <GitMerge size={11} /> : closed ? <GitPullRequestClosed size={11} /> : <GitPullRequest size={11} />}
+      {prefix}#{pr.number}
+      {merged ? ' merged' : closed ? ' closed' : pr.isDraft ? ' draft' : pr.reviewDecision === 'APPROVED' ? ' ✓' : ''}
+      {moved ? '+' : ''}
+    </a>
+  );
 }
 
 export function CopyButton({ text, title = 'Copy', small = true }: { text: string; title?: string; small?: boolean }) {

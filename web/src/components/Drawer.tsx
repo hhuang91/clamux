@@ -35,7 +35,7 @@ import { Markdown } from '../lib/markdown';
 import { attentionOf, issueId, prForBranch, repoFullName, sessionIssue, statusOf, titleOf, worktreeLabel } from '../lib/model';
 import { deliveryOf } from '../lib/delivery';
 import { ui, useStore } from '../store';
-import { CacheRing, CopyButton, GitHubMark, StatusDot, TimeAgo } from './ui';
+import { CacheRing, CopyButton, GitHubMark, PrChip, StatusDot, TimeAgo } from './ui';
 import { ArtifactsSection } from './Artifacts';
 import { senderName } from './Chat';
 import { money, share, usageTotal } from './Usage';
@@ -413,11 +413,7 @@ export function Drawer() {
             </span>
           )}
           {s.subpath ? <span className="chip mono">{s.subpath}</span> : null}
-          {pr && (
-            <a className={`chip pr${pr.isDraft ? ' draft' : ''}`} href={pr.url} target="_blank" rel="noreferrer">
-              PR #{pr.number}
-            </a>
-          )}
+          {pr && <PrChip pr={pr} head={wt?.head} last={wt?.lastCommit} prefix="PR " />}
         </div>
         <div className="drawer-actions">
           <button className="btn small" onClick={() => void api.terminal(s.key)} disabled={!machine?.online}>

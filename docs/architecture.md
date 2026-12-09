@@ -48,7 +48,8 @@ question hook) / **idle**.
   refs, branch names, worktree folder names, prompt mentions; numbers with 6+ digits are dates),
   routes messages (`resolveTarget`: handle, key, session id, peer name), batches UI patches
   (60 ms), raises transition events (needs-you / done / interrupted).
-- `github.ts`: open issues (labels, assignees, milestone) and PRs per repo from GitHub's GraphQL
+- `github.ts`: open issues (labels, assignees, milestone), open PRs and the 40 most recently
+  merged or closed ones (so a branch can show it was merged) per repo from GitHub's GraphQL
   API, one request per repo every 3 min, plus single lookups for referenced closed issues. The
   token comes from `gh auth token` (asked again when GitHub rejects it): running `gh` for every
   refresh made Windows flash a terminal window now and then, even with the process hidden.

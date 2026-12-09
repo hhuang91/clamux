@@ -27,7 +27,8 @@ You keep using `claude` in your terminals exactly as before. clamux watches them
   it, conflict warnings when two places work on the same issue, and **Start** to spin up a
   worktree + session for an issue. Each repo's list folds away and has quick filters
   (assignee, milestone, label); the issue count on a repo in the map jumps straight to that
-  repo's list. Open PRs show where their branch is checked out.
+  repo's list. Open PRs show where their branch is checked out, and a branch whose PR was merged
+  (or closed) says so on the map.
 - **Sessions**: full history grouped by folder (worktree + sub-folder), searchable, each with
   Resume. Never again "which folder did I start that session in?".
 - **Session details**: Claude's own "while you were away" summary, the todo list, current

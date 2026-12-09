@@ -34,7 +34,8 @@ describe('GitHub service', () => {
             data: {
               repository: {
                 issues: { pageInfo: { hasNextPage: true, endCursor: 'c1' }, nodes: [issue(1), issue(2)] },
-                pullRequests: { nodes: [{ number: 9, title: 'Fix', state: 'OPEN', url: 'https://github.com/acme/app/pull/9', headRefName: 'fix/1', isDraft: true, reviewDecision: null, updatedAt: '2026-12-02T00:00:00Z', author: { login: 'alex' } }] },
+                open: { nodes: [{ number: 9, title: 'Fix', state: 'OPEN', url: 'https://github.com/acme/app/pull/9', headRefName: 'fix/1', isDraft: true, reviewDecision: null, updatedAt: '2026-12-02T00:00:00Z', author: { login: 'alex' } }] },
+                done: { nodes: [{ number: 7, title: 'Old', state: 'MERGED', url: 'https://github.com/acme/app/pull/7', headRefName: 'feat/old', headRefOid: 'abc123', isDraft: false, updatedAt: '2026-12-01T00:00:00Z', mergedAt: '2026-12-01T00:00:00Z', closedAt: '2026-12-01T00:00:00Z' }] },
               },
             },
           },
@@ -50,7 +51,11 @@ describe('GitHub service', () => {
     await svc.refresh('github.com/acme/app');
     expect(svc.issues.get('github.com/acme/app')?.map((i) => i.number)).toEqual([1, 2, 3]);
     expect(svc.issues.get('github.com/acme/app')?.[0]).toMatchObject({ milestone: 'v2', assignees: ['alex'], labels: [{ name: 'bug', color: 'd73a4a' }], author: 'sam' });
-    expect(svc.prs.get('github.com/acme/app')).toEqual([expect.objectContaining({ number: 9, headRefName: 'fix/1', isDraft: true, closingIssues: [] })]);
+    expect(svc.prs.get('github.com/acme/app')).toEqual([
+      expect.objectContaining({ number: 9, state: 'OPEN', headRefName: 'fix/1', isDraft: true, closingIssues: [] }),
+      // recently merged PRs come along, so a branch can show it was merged
+      expect.objectContaining({ number: 7, state: 'MERGED', headRefName: 'feat/old', headOid: 'abc123', mergedAt: Date.parse('2026-12-01T00:00:00Z') }),
+    ]);
     expect(gh.calls.every((c) => c.url === 'https://api.github.com/graphql' && c.auth.startsWith('bearer gho_token1'))).toBe(true);
     expect(gh.tokenAsks()).toBe(1);
   });

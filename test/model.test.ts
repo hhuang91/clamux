@@ -89,3 +89,27 @@ describe('map arrangement', () => {
     expect(repo.groups.map((g) => [g.wt.id, !!g.archived])).toEqual([['b', true]]);
   });
 });
+
+describe('pull request of a branch', () => {
+  it('shows the open PR, else the latest merged or closed one', async () => {
+    const { prForBranch } = await import('../web/src/lib/model.js');
+    const pr = (n: number, state: string, extra: Record<string, unknown> = {}) => ({ id: `r!${n}`, repoId: 'r', number: n, title: `#${n}`, state, url: '', headRefName: 'b', isDraft: false, closingIssues: [], ...extra });
+    const prs = { a: pr(1, 'CLOSED', { closedAt: 100 }), b: pr(2, 'MERGED', { mergedAt: 200 }) };
+    expect(prForBranch('r', 'b', prs)?.number).toBe(2);
+    expect(prForBranch('r', 'b', { ...prs, c: pr(3, 'OPEN') })?.number).toBe(3);
+    expect(prForBranch('r', 'other', prs)).toBeUndefined();
+  });
+});
+
+describe('moved on since the PR', () => {
+  it("needs a commit other than the PR's, made after the merge", async () => {
+    const { movedSincePr } = await import('../web/src/lib/model.js');
+    const merged = { id: 'r!1', repoId: 'r', number: 1, title: '', state: 'MERGED', url: '', headRefName: 'b', isDraft: false, closingIssues: [], headOid: '5f3c2a91b7d04e68a1c9f2b3d4e5f60718293a4b', mergedAt: 1_000 };
+    expect(movedSincePr(merged, '5f3c2a91b', { at: 2_000 })).toBe(false); // the same commit, shortened
+    expect(movedSincePr(merged, '0123abcd9', { at: 2_000 })).toBe(true); // committed after the merge
+    expect(movedSincePr(merged, '0123abcd9', { at: 500 })).toBe(false); // older: behind the PR, not new work
+    expect(movedSincePr(merged, '0123abcd9')).toBe(false); // nothing to go by
+    expect(movedSincePr({ ...merged, state: 'OPEN' }, '0123abcd9', { at: 2_000 })).toBe(false);
+    expect(movedSincePr(merged, undefined, { at: 2_000 })).toBe(false);
+  });
+});

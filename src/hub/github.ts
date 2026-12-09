@@ -45,7 +45,7 @@ interface GraphQLResult {
 }
 
 const ISSUE_FIELDS = 'number title state url updatedAt author { login } milestone { title } labels(first: 20) { nodes { name color } } assignees(first: 10) { nodes { login } }';
-const prFields = (closing: boolean) => `number title state url headRefName isDraft reviewDecision updatedAt author { login }${closing ? ' closingIssuesReferences(first: 10) { nodes { number } }' : ''}`;
+const prFields = (closing: boolean) => `number title state url headRefName headRefOid isDraft reviewDecision updatedAt mergedAt closedAt author { login }${closing ? ' closingIssuesReferences(first: 10) { nodes { number } }' : ''}`;
 
 function toTime(s: unknown): number | undefined {
   if (typeof s !== 'string') return undefined;
@@ -90,13 +90,16 @@ function mapPr(repoId: string, o: Record<string, any>): PullRequest {
       .filter(Boolean),
     author: o.author?.login,
     updatedAt: toTime(o.updatedAt),
+    mergedAt: toTime(o.mergedAt),
+    closedAt: toTime(o.closedAt),
+    headOid: typeof o.headRefOid === 'string' ? o.headRefOid : undefined,
   };
 }
 
 export class GitHubService extends EventEmitter {
   status: GitHubStatus = { available: false };
   readonly issues = new Map<string, Issue[]>(); // repoId -> open issues
-  readonly prs = new Map<string, PullRequest[]>(); // repoId -> open PRs
+  readonly prs = new Map<string, PullRequest[]>(); // repoId -> open and recently merged / closed PRs
   readonly extra = new Map<string, Issue | null>(); // issueId -> individually fetched (null = not an issue)
   private targets = new Map<string, RepoTarget>();
   private fetchedAt = new Map<string, number>();
@@ -219,7 +222,7 @@ export class GitHubService extends EventEmitter {
       // up to 300 open issues (3 pages); the first page also brings the open PRs
       for (let page = 0; page < 3; ) {
         const first = page === 0;
-        const query = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { hasNextPage endCursor } nodes { ${ISSUE_FIELDS} } }${first ? ` pullRequests(states: OPEN, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${prFields(this.prFieldsOk)} } }` : ''} } }`;
+        const query = `query($owner: String!, $name: String!, $after: String) { repository(owner: $owner, name: $name) { issues(states: OPEN, first: 100, after: $after, orderBy: { field: UPDATED_AT, direction: DESC }) { pageInfo { hasNextPage endCursor } nodes { ${ISSUE_FIELDS} } }${first ? ` open: pullRequests(states: OPEN, first: 100, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${prFields(this.prFieldsOk)} } } done: pullRequests(states: [MERGED, CLOSED], first: 40, orderBy: { field: UPDATED_AT, direction: DESC }) { nodes { ${prFields(this.prFieldsOk)} } }` : ''} } }`;
         const r = await this.graphql(host, query, { owner, name, after });
         if (first && this.prFieldsOk && r.errors?.some((e) => /closingIssuesReferences/.test(e.message ?? ''))) {
           this.prFieldsOk = false; // an older GitHub Enterprise: ask again without it
@@ -232,7 +235,8 @@ export class GitHubService extends EventEmitter {
           break;
         }
         issues.push(...list(repo.issues));
-        if (first) prs = list(repo.pullRequests);
+        // open PRs, plus the recently merged or closed ones (so a branch shows it was merged)
+        if (first) prs = [...list(repo.open), ...list(repo.done)];
         if (!repo.issues?.pageInfo?.hasNextPage) break;
         after = repo.issues.pageInfo.endCursor;
         page++;

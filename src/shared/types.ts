@@ -340,6 +340,11 @@ export interface PullRequest {
   closingIssues: number[];
   author?: string;
   updatedAt?: number;
+  /** set once merged / closed (open PRs and the recently merged or closed ones are listed) */
+  mergedAt?: number;
+  closedAt?: number;
+  /** the commit the PR's branch pointed at (to tell a worktree that moved on since) */
+  headOid?: string;
 }
 
 export interface SessionLink {

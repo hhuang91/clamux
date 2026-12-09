@@ -46,7 +46,7 @@ import {
   type WtGroup,
 } from '../../lib/model';
 import { toast, ui, useStore } from '../../store';
-import { CacheRing, GitHubMark, MachineIcon, ProgressBar, StatusDot, TimeAgo } from '../ui';
+import { CacheRing, GitHubMark, MachineIcon, PrChip, ProgressBar, StatusDot, TimeAgo } from '../ui';
 import { ConnectorLayer, RegistryProvider, useCreateRegistry, useRegistry, type EdgeSpec } from './connectors';
 
 /** An issue badge that opens the issue on GitHub (without selecting the card under it). */
@@ -393,12 +393,7 @@ function WorktreeNode({ g, rg, grip }: { g: WtGroup; rg: RepoGroup; grip?: React
         {st && st.untracked > 0 && <span className="chip" title="Untracked files">+{st.untracked} new</span>}
         {st && st.ahead > 0 && <span className="chip" title={`Ahead of ${st.upstream ?? 'upstream'}`}>↑{st.ahead}</span>}
         {st && st.behind > 0 && <span className="chip" title={`Behind ${st.upstream ?? 'upstream'}`}>↓{st.behind}</span>}
-        {g.pr && (
-          <a className={`chip pr${g.pr.isDraft ? ' draft' : ''}`} href={g.pr.url} target="_blank" rel="noreferrer" title={g.pr.title} onClick={(e) => e.stopPropagation()}>
-            <GitPullRequest size={11} />#{g.pr.number}
-            {g.pr.isDraft ? ' draft' : g.pr.reviewDecision === 'APPROVED' ? ' ✓' : ''}
-          </a>
-        )}
+        {g.pr && <PrChip pr={g.pr} head={wt.head} last={wt.lastCommit} />}
         {[...issueSet.values()].map((si) => (
           <IssueLink key={si!.key.number} si={si!} className="chip issue" title={si!.issue ? `#${si!.key.number} ${si!.issue.title}` : `#${si!.key.number}`} />
         ))}
@@ -439,7 +434,7 @@ function RepoNode({ rg, grip }: { rg: RepoGroup; grip?: ReactNode }) {
   const counts = useStore(
     useShallow((st) => ({
       issues: Object.values(st.issues).filter((i) => i.repoId === rg.repo.id && i.state === 'OPEN').length,
-      prs: Object.values(st.prs).filter((p) => p.repoId === rg.repo.id).length,
+      prs: Object.values(st.prs).filter((p) => p.repoId === rg.repo.id && p.state === 'OPEN').length,
       home: st.machines[rg.machineId]?.homeDir,
       loaded: st.github.available && !!st.github.fetched?.includes(rg.repo.id),
     })),

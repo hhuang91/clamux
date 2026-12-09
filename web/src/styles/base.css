@@ -317,6 +317,15 @@ pre,
   color: var(--text-3);
   background: var(--surface-3);
 }
+/* merged: filled (it is done); closed without merging: muted */
+.chip.pr.merged {
+  color: #fff;
+  background: var(--gh-pr);
+}
+.chip.pr.closed {
+  color: var(--text-3);
+  background: var(--surface-3);
+}
 .chip.warn {
   color: #9a6400;
   background: color-mix(in srgb, var(--c-cache) 16%, transparent);

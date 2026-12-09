@@ -112,9 +112,30 @@ export function issueUrl(si: SessionIssue): string | undefined {
   return parts.length === 3 && parts.every(Boolean) && !si.key.repoId.startsWith('local:') ? `https://${si.key.repoId}/issues/${si.key.number}` : undefined;
 }
 
+/**
+ * Has the worktree moved on since its PR was merged or closed: is it on another commit than the
+ * PR's last one (`head` comes shortened from the agent), committed after the merge? Another
+ * commit alone is not enough: the worktree may just be behind (the PR got commits from
+ * elsewhere), and a branch that tracks main stays "ahead" of it after a squash merge.
+ */
+export function movedSincePr(pr: PullRequest, head: string | undefined, last?: { at: number }): boolean {
+  if (pr.state === 'OPEN' || !head || !pr.headOid) return false;
+  if (pr.headOid.startsWith(head) || head.startsWith(pr.headOid)) return false;
+  const doneAt = pr.mergedAt ?? pr.closedAt;
+  return !!doneAt && !!last?.at && last.at > doneAt;
+}
+
 export function prForBranch(repoId: string | undefined, branch: string | undefined, prs: Record<string, PullRequest>): PullRequest | undefined {
   if (!repoId || !branch) return undefined;
-  for (const pr of Object.values(prs)) if (pr.repoId === repoId && pr.headRefName === branch) return pr;
+  // its open PR; else the one merged or closed most recently
+  let best: PullRequest | undefined;
+  const when = (p: PullRequest) => p.mergedAt ?? p.closedAt ?? p.updatedAt ?? 0;
+  for (const pr of Object.values(prs)) {
+    if (pr.repoId !== repoId || pr.headRefName !== branch) continue;
+    if (pr.state === 'OPEN') return pr;
+    if (!best || when(pr) > when(best)) best = pr;
+  }
+  return best;
   return undefined;
 }
 
