@@ -2,6 +2,9 @@
 .app {
   display: grid;
   grid-template-rows: var(--topbar-h) 1fr;
+  /* never wider than the window (an auto column grows to the top bar's widest content and cuts
+     off the right of every view) */
+  grid-template-columns: minmax(0, 1fr);
   height: 100vh;
   overflow: hidden;
 }
@@ -64,6 +67,8 @@
   align-items: center;
   gap: 8px;
   width: min(340px, 30vw);
+  /* it gives way first when the top bar is short of room */
+  min-width: 0;
   height: 32px;
   padding: 0 8px 0 10px;
   border-radius: 9px;
@@ -79,6 +84,10 @@
 }
 .search-trigger span {
   flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   text-align: left;
 }
 .pulse-summary {
@@ -741,9 +750,36 @@
   color: var(--text-2);
 }
 
+/* a narrower window: the top bar gives up what is least needed first (the search becomes its icon,
+   then the counts the attention list also shows, then the usage pill); "needs you", New session,
+   the theme and Settings always stay */
+@media (max-width: 1320px) {
+  .topbar {
+    gap: 10px;
+  }
+  .search-trigger span,
+  .search-trigger kbd {
+    display: none;
+  }
+  .search-trigger {
+    width: 32px;
+    padding: 0 8px;
+  }
+}
+@media (max-width: 1200px) {
+  .pulse-summary > .pill:not(.alert) {
+    display: none;
+  }
+}
 @media (max-width: 1100px) {
   :root {
     --rail-w: 270px;
+  }
+}
+@media (max-width: 1000px) {
+  .brand small,
+  .pulse-summary .pill:not(.alert) {
+    display: none;
   }
 }
 @media (max-width: 860px) {
@@ -762,18 +798,6 @@
   }
   .app-main.rail-closed .rail {
     display: none;
-  }
-  .brand small {
-    display: none;
-  }
-  .search-trigger span,
-  .search-trigger kbd,
-  .pulse-summary .pill:not(.alert) {
-    display: none;
-  }
-  .search-trigger {
-    width: 32px;
-    padding: 0 8px;
   }
   .stats {
     grid-template-columns: repeat(2, minmax(0, 1fr));

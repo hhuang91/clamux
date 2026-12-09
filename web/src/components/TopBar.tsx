@@ -48,7 +48,7 @@ export function TopBar({ attention, theme }: { attention: Record<Attention, Sess
           </button>
         ))}
       </nav>
-      <button className="search-trigger" onClick={() => ui.openPalette()}>
+      <button className="search-trigger" onClick={() => ui.openPalette()} title="Jump to a session, folder or issue (Ctrl K)">
         <Search size={14} />
         <span>Jump to a session, folder or issue…</span>
         <kbd>Ctrl</kbd>

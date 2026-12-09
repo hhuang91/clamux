@@ -894,6 +894,12 @@ export function MapView() {
         <MachineBar lanes={lanes} />
         <div className="map-toolbar">
           <h1>Map</h1>
+          {/* at the left, like every map control: the session panel covers the right of the map */}
+          {conflicts > 0 && (
+            <span className="chip danger" title="The same issue is being worked on in more than one place (the red dotted lines on the map)">
+              <AlertTriangle size={12} /> {plural(conflicts, 'issue conflict')}
+            </span>
+          )}
           <div className="legend">
             <span>
               <StatusDot tone="working" /> working
@@ -920,12 +926,6 @@ export function MapView() {
               <StatusDot tone="offline" /> machine offline
             </span>
           </div>
-          <span className="spacer" />
-          {conflicts > 0 && (
-            <span className="chip danger" title="The same issue is being worked on in more than one place">
-              <AlertTriangle size={12} /> {plural(conflicts, 'issue conflict')}
-            </span>
-          )}
         </div>
         <RegistryProvider value={registry}>
           {lanes.map((lane) => (
