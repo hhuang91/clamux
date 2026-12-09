@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   AlertTriangle,
@@ -77,20 +77,20 @@ function setWorktreeArchived(id: string, archived: boolean): void {
   void api.settings({ archivedWorktrees: archived ? [...new Set([...cur, id])] : cur.filter((x) => x !== id) });
 }
 
-/** "Archived (n)" in the map toolbar: shows or hides archived worktrees and sessions. */
-function ArchivedToggle() {
-  const { show, count } = useStore(
-    useShallow((st) => {
-      const wts = new Set(st.settings.archivedWorktrees ?? []);
-      let n = Object.values(st.worktrees).filter((w) => wts.has(w.id) && w.exists).length;
-      // every archived session counts: archived earlier sessions are listed again when shown
-      for (const s of Object.values(st.sessions)) if (s.meta.hidden) n++;
-      return { show: st.showArchived, count: n };
-    }),
-  );
+/**
+ * "Archived (n)" in a machine's header: shows or hides that machine's archived worktrees and
+ * sessions (all of them count: archived earlier sessions are listed again when shown). In the
+ * header, not at the right of the map: the session panel covers that side.
+ */
+function ArchivedToggle({ machineId, count }: { machineId: string; count: number }) {
+  const show = useStore((st) => !!st.showArchived[machineId]);
   if (!count && !show) return null;
   return (
-    <button className={`btn small${show ? ' on' : ''}`} onClick={() => ui.toggleArchived()} title={show ? 'Hide archived worktrees and sessions again' : 'Show archived worktrees and sessions (dimmed)'}>
+    <button
+      className={`btn small ghost${show ? ' on' : ''}`}
+      onClick={() => ui.toggleArchived(machineId)}
+      title={show ? 'Hide the archived worktrees and sessions of this machine again' : 'Show the archived worktrees and sessions of this machine (dimmed)'}
+    >
       <Archive size={13} /> {show ? 'Hide archived' : `Archived (${count})`}
     </button>
   );
@@ -288,7 +288,7 @@ const SessionCard = memo(function SessionCard({ s, grip }: { s: SessionView; gri
             <ArchiveRestore size={14} />
           </Act>
         ) : (
-          <Act title="Archive: take it off the map (Archived in the toolbar shows it again)" onClick={() => void api.meta(s.key, { hidden: true })}>
+          <Act title="Archive: take it off the map (the machine's Archived button shows it again)" onClick={() => void api.meta(s.key, { hidden: true })}>
             <Archive size={14} />
           </Act>
         )}
@@ -305,7 +305,7 @@ function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
   const active = past.filter((s) => !s.meta.hidden);
   const archiveAll = () => {
     void Promise.all(active.map((s) => api.meta(s.key, { hidden: true }))).then(() =>
-      toast({ level: 'success', title: `Archived ${plural(active.length, 'earlier session')}`, body: 'Archived in the map toolbar shows them again.' }),
+      toast({ level: 'success', title: `Archived ${plural(active.length, 'earlier session')}`, body: "The machine's Archived button shows them again." }),
     );
   };
   return (
@@ -316,7 +316,7 @@ function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
           {plural(past.length, 'earlier session')}
         </button>
         {open && active.length > 0 && (
-          <button className="past-toggle" onClick={archiveAll} title="Archive every earlier session of this worktree (Archived in the map toolbar shows them again)">
+          <button className="past-toggle" onClick={archiveAll} title="Archive every earlier session of this worktree (the machine's Archived button shows them again)">
             <Archive size={12} /> Archive all {active.length}
           </button>
         )}
@@ -335,7 +335,7 @@ function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
                 <ArchiveRestore size={13} />
               </button>
             ) : (
-              <button className="icon-btn small" title="Archive (Archived in the map toolbar shows it again)" onClick={stop(() => void api.meta(s.key, { hidden: true }))}>
+              <button className="icon-btn small" title="Archive (the machine's Archived button shows it again)" onClick={stop(() => void api.meta(s.key, { hidden: true }))}>
                 <Archive size={13} />
               </button>
             )}
@@ -680,6 +680,7 @@ function MachineLane({ lane }: { lane: Lane }) {
         )}
         {lane.counts.interrupted > 0 && <span className="chip" style={{ color: 'var(--c-interrupted)' }}>{lane.counts.interrupted} interrupted</span>}
         <span className="chip outline">{plural(lane.counts.live, 'live session')}</span>
+        <ArchivedToggle machineId={m.id} count={lane.counts.archived} />
         {m.online && (
           <button className="btn small ghost" onClick={() => ui.open({ kind: 'new-session', preset: { machineId: m.id } })}>
             <Plus size={13} /> New session
@@ -857,6 +858,18 @@ export function MapView() {
   const canvasRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   useMapFocus(scrollRef, registry);
+  // a selected session's panel covers the right of the map: the machine headers wrap clear of it
+  // (map.css: --map-w is the visible width of the map, --covered-w what the panel takes of it)
+  const covered = useStore((s) => !!(s.selected && s.sessions[s.selected]));
+  useLayoutEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    const fit = () => el.style.setProperty('--map-w', `${el.clientWidth}px`);
+    fit();
+    const ro = new ResizeObserver(fit);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
   const st = useStore(
     useShallow((s) => ({
       machines: s.machines,
@@ -876,7 +889,7 @@ export function MapView() {
   const edges = useEdges(lanes);
   const conflicts = edges.filter((e) => e.kind === 'conflict').length;
   return (
-    <div className="map-scroll" ref={scrollRef}>
+    <div className={`map-scroll${covered ? ' covered' : ''}`} ref={scrollRef}>
       <div className="map" ref={canvasRef}>
         <MachineBar lanes={lanes} />
         <div className="map-toolbar">
@@ -908,7 +921,6 @@ export function MapView() {
             </span>
           </div>
           <span className="spacer" />
-          <ArchivedToggle />
           {conflicts > 0 && (
             <span className="chip danger" title="The same issue is being worked on in more than one place">
               <AlertTriangle size={12} /> {plural(conflicts, 'issue conflict')}

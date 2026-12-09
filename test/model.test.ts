@@ -52,7 +52,7 @@ describe('labels', () => {
 
 describe('map arrangement', () => {
   const wt = (id: string, extra: Record<string, unknown> = {}) => ({ id, machineId: 'm', repoId: 'r', path: `/w/${id}`, branch: id, isMain: false, exists: true, ...extra });
-  function lanes(settings: Partial<typeof DEFAULT_SETTINGS>, sessions: SessionView[], showArchived = false) {
+  function lanes(settings: Partial<typeof DEFAULT_SETTINGS>, sessions: SessionView[], showArchived: Record<string, boolean> = {}) {
     return buildLanes({
       machines: { m: { id: 'm', hostname: 'pc', label: 'pc', platform: 'win32', user: 'u', homeDir: '/', claudeDir: '/.claude', agentVersion: '0.3.0', capabilities: { git: true, gh: false, claude: true, terminal: true, editor: false }, online: true, isHub: true, lastSeen: NOW, hue: 0 } },
       repos: { r: { id: 'r', name: 'app', checkouts: [{ machineId: 'm', mainPath: '/w/main' }] } } as never,
@@ -80,8 +80,13 @@ describe('map arrangement', () => {
     let repo = lanes({ archivedWorktrees: ['b'] }, idle)[0]!.repos[0]!;
     expect(repo.groups.map((g) => g.wt.id)).toEqual(['a']);
     expect(repo.groups[0]!.sessions.map((x) => x.key)).toEqual(['s2']);
+    // the machine counts what it keeps off the map: the archived session and the archived worktree
+    expect(lanes({ archivedWorktrees: ['b'] }, idle)[0]!.counts.archived).toBe(2);
+    // shown per machine: another machine's switch changes nothing here
+    repo = lanes({ archivedWorktrees: ['b'] }, idle, { other: true })[0]!.repos[0]!;
+    expect(repo.groups.map((g) => g.wt.id)).toEqual(['a']);
     // shown on request, marked as archived
-    repo = lanes({ archivedWorktrees: ['b'] }, idle, true)[0]!.repos[0]!;
+    repo = lanes({ archivedWorktrees: ['b'] }, idle, { m: true })[0]!.repos[0]!;
     expect(repo.groups.map((g) => [g.wt.id, !!g.archived])).toEqual([['a', false], ['b', true]]);
     expect(repo.groups[0]!.sessions.map((x) => x.key).sort()).toEqual(['s1', 's2']);
     // a running session brings its archived worktree back

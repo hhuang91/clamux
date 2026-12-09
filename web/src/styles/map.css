@@ -1,4 +1,7 @@
 /* ───────────── map canvas ───────────── */
+.map-scroll.covered {
+  --covered-w: min(var(--drawer-w), 100vw);
+}
 .map-scroll {
   height: 100%;
   overflow: auto;
@@ -149,6 +152,9 @@
   gap: 10px;
   margin-bottom: 14px;
   width: max-content;
+  /* wrap within the visible map, clear of the session panel when it is open (MapView sets --map-w) */
+  flex-wrap: wrap;
+  max-width: max(260px, calc(var(--map-w, 100vw) - 42px - var(--covered-w, 0px)));
   z-index: 2;
 }
 .lane-head .chip {

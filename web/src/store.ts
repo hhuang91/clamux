@@ -91,8 +91,8 @@ export interface Store extends Records {
   drafts: Record<string, string>;
   /** There is an earlier place in this tab to go back to. */
   canGoBack: boolean;
-  /** The map also shows archived worktrees and sessions (dimmed). */
-  showArchived: boolean;
+  /** Machines whose archived worktrees and sessions the map also shows (dimmed). */
+  showArchived: Record<string, boolean>;
   now: number;
 }
 
@@ -153,7 +153,8 @@ export const useStore = create<Store>(() => ({
   issueFilters: {},
   drafts: loadDrafts(),
   canGoBack: false,
-  showArchived: saved.showArchived ?? false,
+  // (an older version saved one switch for all machines: start with all hidden)
+  showArchived: saved.showArchived && typeof saved.showArchived === 'object' ? saved.showArchived : {},
   now: Date.now(),
 }));
 
@@ -279,7 +280,13 @@ export const ui = {
   toggleIssueRepo: (repoId: string) => useStore.setState((s) => ({ collapsedIssueRepos: { ...s.collapsedIssueRepos, [repoId]: !s.collapsedIssueRepos[repoId] } })),
   setIssueFilter: (repoId: string, patch: IssueFilter) => useStore.setState((s) => ({ issueFilters: { ...s.issueFilters, [repoId]: { ...s.issueFilters[repoId], ...patch } } })),
   openChat: (key: string) => useStore.setState({ chatWith: key }),
-  toggleArchived: () => useStore.setState((s) => ({ showArchived: !s.showArchived })),
+  toggleArchived: (machineId: string) =>
+    useStore.setState((s) => {
+      const showArchived = { ...s.showArchived };
+      if (showArchived[machineId]) delete showArchived[machineId];
+      else showArchived[machineId] = true;
+      return { showArchived };
+    }),
   setDraft: (key: string, text: string) =>
     useStore.setState((s) => {
       const drafts = { ...s.drafts };

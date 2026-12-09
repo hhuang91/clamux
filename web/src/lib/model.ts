@@ -191,7 +191,8 @@ export interface Lane {
   machine: Machine;
   repos: RepoGroup[];
   folders: FolderGroup[];
-  counts: { working: number; waiting: number; live: number; interrupted: number };
+  /** archived: archived worktrees and sessions on this machine (each worktree once) */
+  counts: { working: number; waiting: number; live: number; interrupted: number; archived: number };
 }
 
 const presenceRank = { live: 0, interrupted: 1, ended: 2 } as const;
@@ -204,7 +205,7 @@ function sortSessions(list: SessionView[]): SessionView[] {
   );
 }
 
-export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 'sessions' | 'prs' | 'settings' | 'now' | 'expandedRepos' | 'hub'> & { showArchived?: boolean }): Lane[] {
+export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 'sessions' | 'prs' | 'settings' | 'now' | 'expandedRepos' | 'hub'> & { showArchived?: Record<string, boolean> }): Lane[] {
   const { settings, now } = st;
   const lanes: Lane[] = [];
   const machines = Object.values(st.machines).sort(
@@ -221,8 +222,12 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
   };
   for (const machine of machines) {
     const mine = allSessions.filter((s) => s.machineId === machine.id);
-    const counts = { working: 0, waiting: 0, live: 0, interrupted: 0 };
+    // archived items: shown per machine, on request
+    const showArchived = !!st.showArchived?.[machine.id];
+    const counts = { working: 0, waiting: 0, live: 0, interrupted: 0, archived: 0 };
+    for (const wt of Object.values(st.worktrees)) if (wt.machineId === machine.id && wt.exists && archivedWt.has(wt.id)) counts.archived++;
     for (const s of mine) {
+      if (s.meta.hidden) counts.archived++;
       if (s.machineOffline) continue;
       if (s.presence === 'live') {
         counts.live++;
@@ -234,7 +239,7 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
     const byFolder = new Map<string, { visible: SessionView[]; past: SessionView[] }>();
     for (const s of mine) {
       // archived sessions: only when archived items are shown
-      if (s.meta.hidden && !st.showArchived) continue;
+      if (s.meta.hidden && !showArchived) continue;
       const vis = s.meta.hidden ? visibleOnMap({ ...s, meta: { ...s.meta, hidden: false } }, settings, now) : visibleOnMap(s, settings, now);
       if (!vis && (isHeadless(s) && settings.hideHeadless)) continue;
       const bucketMap = s.worktreeId && st.worktrees[s.worktreeId] ? byWt : byFolder;
@@ -255,7 +260,7 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
       if (!b.visible.length && !expanded) continue;
       const archived = archivedWt.has(wtId);
       // an archived worktree stays off the map, unless one of its sessions is running
-      if (archived && !st.showArchived && !b.visible.some((s) => s.presence === 'live')) continue;
+      if (archived && !showArchived && !b.visible.some((s) => s.presence === 'live')) continue;
       ranked(sortSessions(b.visible), `s:${wtId}`, (s) => s.key);
       sortSessions(b.past);
       rg.live += b.visible.filter((s) => s.presence === 'live').length;
@@ -271,7 +276,7 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
     // worktrees without visible sessions: listed when the repo is expanded
     for (const wt of Object.values(st.worktrees)) {
       if (wt.machineId !== machine.id || !wt.exists) continue;
-      if (archivedWt.has(wt.id) && !st.showArchived) continue;
+      if (archivedWt.has(wt.id) && !showArchived) continue;
       const key = `${machine.id}|${wt.repoId}`;
       const rg = repoMap.get(key);
       if (!rg) continue;

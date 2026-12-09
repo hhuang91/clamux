@@ -403,6 +403,11 @@ pre,
 .btn.ghost:hover {
   background: var(--surface-3);
 }
+/* a toggle button that is on */
+.btn.on {
+  background: var(--surface-3);
+  color: var(--text);
+}
 .btn.danger {
   color: var(--c-waiting);
 }

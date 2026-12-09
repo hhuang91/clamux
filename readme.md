@@ -55,7 +55,8 @@ You keep using `claude` in your terminals exactly as before. clamux watches them
   session's details show its share too. A guide to what to pause, not a bill.
 - **Getting around**: issue badges open the issue on GitHub, Back (top bar, Alt+←) returns to
   where you were, repos, worktrees and sessions can be arranged by dragging their grip, and
-  worktrees and sessions can be archived to declutter the map (a running session always shows).
+  worktrees and sessions can be archived to declutter the map (each machine's Archived button
+  shows them again; an archived worktree comes back while one of its sessions runs).
 - **Session-to-session messaging** (with the plugin): connect two sessions from the UI and
   they get introduced; sessions message each other with `clamux-msg send <handle> "…"`, across
   machines, and idle sessions wake up to read it.

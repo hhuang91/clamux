@@ -448,7 +448,7 @@ export function Drawer() {
           </button>
           <button
             className="icon-btn"
-            title={s.meta.hidden ? 'Unarchive: show it on the map again' : 'Archive: take it off the map (Archived in the map toolbar shows it again)'}
+            title={s.meta.hidden ? 'Unarchive: show it on the map again' : "Archive: take it off the map (the machine's Archived button shows it again)"}
             onClick={() => (s.meta.hidden ? void api.meta(s.key, { hidden: false }) : (void api.meta(s.key, { hidden: true }), ui.select(undefined)))}
           >
             {s.meta.hidden ? <ArchiveRestore size={14} /> : <Archive size={14} />}
