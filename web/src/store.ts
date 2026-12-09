@@ -91,6 +91,8 @@ export interface Store extends Records {
   drafts: Record<string, string>;
   /** There is an earlier place in this tab to go back to. */
   canGoBack: boolean;
+  /** The map also shows archived worktrees and sessions (dimmed). */
+  showArchived: boolean;
   now: number;
 }
 
@@ -118,7 +120,7 @@ function toRecord<T>(list: T[]): Record<string, T> {
 const saved = (() => {
   try {
     return JSON.parse(localStorage.getItem('clamux.ui') ?? '{}') as Partial<
-      Pick<Store, 'view' | 'railOpen' | 'expandedRepos' | 'collapsedGroups' | 'collapsedLanes' | 'collapsedIssueRepos'>
+      Pick<Store, 'view' | 'railOpen' | 'expandedRepos' | 'collapsedGroups' | 'collapsedLanes' | 'collapsedIssueRepos' | 'showArchived'>
     >;
   } catch {
     return {};
@@ -151,6 +153,7 @@ export const useStore = create<Store>(() => ({
   issueFilters: {},
   drafts: loadDrafts(),
   canGoBack: false,
+  showArchived: saved.showArchived ?? false,
   now: Date.now(),
 }));
 
@@ -177,7 +180,8 @@ useStore.subscribe((s, prev) => {
     s.expandedRepos !== prev.expandedRepos ||
     s.collapsedGroups !== prev.collapsedGroups ||
     s.collapsedLanes !== prev.collapsedLanes ||
-    s.collapsedIssueRepos !== prev.collapsedIssueRepos
+    s.collapsedIssueRepos !== prev.collapsedIssueRepos ||
+    s.showArchived !== prev.showArchived
   ) {
     localStorage.setItem(
       'clamux.ui',
@@ -188,6 +192,7 @@ useStore.subscribe((s, prev) => {
         collapsedGroups: s.collapsedGroups,
         collapsedLanes: s.collapsedLanes,
         collapsedIssueRepos: s.collapsedIssueRepos,
+        showArchived: s.showArchived,
       }),
     );
   }
@@ -274,6 +279,7 @@ export const ui = {
   toggleIssueRepo: (repoId: string) => useStore.setState((s) => ({ collapsedIssueRepos: { ...s.collapsedIssueRepos, [repoId]: !s.collapsedIssueRepos[repoId] } })),
   setIssueFilter: (repoId: string, patch: IssueFilter) => useStore.setState((s) => ({ issueFilters: { ...s.issueFilters, [repoId]: { ...s.issueFilters[repoId], ...patch } } })),
   openChat: (key: string) => useStore.setState({ chatWith: key }),
+  toggleArchived: () => useStore.setState((s) => ({ showArchived: !s.showArchived })),
   setDraft: (key: string, text: string) =>
     useStore.setState((s) => {
       const drafts = { ...s.drafts };

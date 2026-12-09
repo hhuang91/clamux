@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import {
   AlertTriangle,
@@ -9,6 +9,8 @@ import {
   Code2,
   ExternalLink,
   Folder,
+  Archive,
+  ArchiveRestore,
   FolderGit2,
   GripVertical,
   FolderOpen,
@@ -43,7 +45,7 @@ import {
   type SessionIssue,
   type WtGroup,
 } from '../../lib/model';
-import { ui, useStore } from '../../store';
+import { toast, ui, useStore } from '../../store';
 import { CacheRing, GitHubMark, MachineIcon, ProgressBar, StatusDot, TimeAgo } from '../ui';
 import { ConnectorLayer, RegistryProvider, useCreateRegistry, useRegistry, type EdgeSpec } from './connectors';
 
@@ -67,6 +69,30 @@ function IssueLink({ si, className, title }: { si: SessionIssue; className: stri
 Open on GitHub`} onClick={(e) => e.stopPropagation()}>
       {body}
     </a>
+  );
+}
+
+function setWorktreeArchived(id: string, archived: boolean): void {
+  const cur = useStore.getState().settings.archivedWorktrees ?? [];
+  void api.settings({ archivedWorktrees: archived ? [...new Set([...cur, id])] : cur.filter((x) => x !== id) });
+}
+
+/** "Archived (n)" in the map toolbar: shows or hides archived worktrees and sessions. */
+function ArchivedToggle() {
+  const { show, count } = useStore(
+    useShallow((st) => {
+      const wts = new Set(st.settings.archivedWorktrees ?? []);
+      let n = Object.values(st.worktrees).filter((w) => wts.has(w.id) && w.exists).length;
+      // every archived session counts: archived earlier sessions are listed again when shown
+      for (const s of Object.values(st.sessions)) if (s.meta.hidden) n++;
+      return { show: st.showArchived, count: n };
+    }),
+  );
+  if (!count && !show) return null;
+  return (
+    <button className={`btn small${show ? ' on' : ''}`} onClick={() => ui.toggleArchived()} title={show ? 'Hide archived worktrees and sessions again' : 'Show archived worktrees and sessions (dimmed)'}>
+      <Archive size={13} /> {show ? 'Hide archived' : `Archived (${count})`}
+    </button>
   );
 }
 
@@ -145,7 +171,7 @@ function Activity({ s }: { s: SessionView }) {
   );
 }
 
-const SessionCard = memo(function SessionCard({ s }: { s: SessionView }) {
+const SessionCard = memo(function SessionCard({ s, grip }: { s: SessionView; grip?: ReactNode }) {
   const reg = useRegistry();
   const settings = useStore((st) => st.settings);
   const now = useStore((st) => st.now);
@@ -160,7 +186,7 @@ const SessionCard = memo(function SessionCard({ s }: { s: SessionView }) {
   return (
     <div
       ref={reg.ref(`s:${s.key}`)}
-      className={`node session${selected ? ' selected' : ''}`}
+      className={`node session${selected ? ' selected' : ''}${s.meta.hidden ? ' archived' : ''}`}
       data-tone={status.tone}
       tabIndex={0}
       onClick={() => ui.select(s.key)}
@@ -169,6 +195,7 @@ const SessionCard = memo(function SessionCard({ s }: { s: SessionView }) {
       onMouseLeave={() => ui.hover(undefined)}
     >
       <div className="s-top">
+        {grip}
         <StatusDot tone={status.tone} title={status.label} />
         <div className="s-title" title={title}>
           {title}
@@ -256,6 +283,15 @@ const SessionCard = memo(function SessionCard({ s }: { s: SessionView }) {
         <Act title="Connect with another session" onClick={() => ui.open({ kind: 'connect', from: s.key })}>
           <Link2 size={14} />
         </Act>
+        {s.meta.hidden ? (
+          <Act title="Unarchive: show it on the map again" onClick={() => void api.meta(s.key, { hidden: false })}>
+            <ArchiveRestore size={14} />
+          </Act>
+        ) : (
+          <Act title="Archive: take it off the map (Archived in the toolbar shows it again)" onClick={() => void api.meta(s.key, { hidden: true })}>
+            <Archive size={14} />
+          </Act>
+        )}
       </div>
     </div>
   );
@@ -265,21 +301,44 @@ function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
   const open = useStore((st) => !!st.expandedPast[id]);
   const now = useStore((st) => st.now);
   if (!past.length) return null;
+  // the ones not archived yet (archived ones are listed only while archived items are shown)
+  const active = past.filter((s) => !s.meta.hidden);
+  const archiveAll = () => {
+    void Promise.all(active.map((s) => api.meta(s.key, { hidden: true }))).then(() =>
+      toast({ level: 'success', title: `Archived ${plural(active.length, 'earlier session')}`, body: 'Archived in the map toolbar shows them again.' }),
+    );
+  };
   return (
     <>
-      <button className="past-toggle" onClick={() => ui.togglePast(id)}>
-        {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
-        {plural(past.length, 'earlier session')}
-      </button>
+      <div className="past-head">
+        <button className="past-toggle" onClick={() => ui.togglePast(id)}>
+          {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+          {plural(past.length, 'earlier session')}
+        </button>
+        {open && active.length > 0 && (
+          <button className="past-toggle" onClick={archiveAll} title="Archive every earlier session of this worktree (Archived in the map toolbar shows them again)">
+            <Archive size={12} /> Archive all {active.length}
+          </button>
+        )}
+      </div>
       {open &&
         past.slice(0, 12).map((s) => (
-          <div key={s.key} className="past-row" onClick={() => ui.select(s.key)} title={titleOf(s)}>
+          <div key={s.key} className={`past-row${s.meta.hidden ? ' archived' : ''}`} onClick={() => ui.select(s.key)} title={titleOf(s)}>
             <StatusDot tone="ended" />
             <span className="ellipsis">{titleOf(s)}</span>
             <span className="muted">{ago(s.lastActivityAt, now)}</span>
             <button className="icon-btn small" title="Resume in a new terminal" onClick={stop(() => void api.resume(s.key))}>
               <RotateCcw size={13} />
             </button>
+            {s.meta.hidden ? (
+              <button className="icon-btn small" title="Unarchive" onClick={stop(() => void api.meta(s.key, { hidden: false }))}>
+                <ArchiveRestore size={13} />
+              </button>
+            ) : (
+              <button className="icon-btn small" title="Archive (Archived in the map toolbar shows it again)" onClick={stop(() => void api.meta(s.key, { hidden: true }))}>
+                <Archive size={13} />
+              </button>
+            )}
           </div>
         ))}
       {open && past.length > 12 && (
@@ -293,7 +352,7 @@ function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
 
 // ───────────────────────────── worktree / repo ─────────────────────────────
 
-function WorktreeNode({ g, rg }: { g: WtGroup; rg: RepoGroup }) {
+function WorktreeNode({ g, rg, grip }: { g: WtGroup; rg: RepoGroup; grip?: ReactNode }) {
   const reg = useRegistry();
   const home = useStore((st) => st.machines[g.wt.machineId]?.homeDir);
   const canEdit = useStore((st) => !!st.machines[g.wt.machineId]?.capabilities.editor);
@@ -316,6 +375,7 @@ function WorktreeNode({ g, rg }: { g: WtGroup; rg: RepoGroup }) {
   return (
     <div ref={reg.ref(`wt:${wt.id}`)} className={`node wt-node${wt.isMain ? ' is-main' : ''}${!wt.exists ? ' gone' : ''}${!g.sessions.length ? ' empty-wt' : ''}`} onMouseEnter={() => ui.hover(`wt:${wt.id}`)} onMouseLeave={() => ui.hover(undefined)}>
       <div className="branch" title={branch}>
+        {grip}
         <GitBranch size={14} />
         <span>{branch}</span>
       </div>
@@ -364,6 +424,9 @@ function WorktreeNode({ g, rg }: { g: WtGroup; rg: RepoGroup }) {
               <Code2 size={14} />
             </Act>
           )}
+          <Act title={g.archived ? 'Unarchive this worktree' : 'Archive: take this worktree off the map (it still shows while a session in it runs)'} onClick={() => setWorktreeArchived(wt.id, !g.archived)}>
+            {g.archived ? <ArchiveRestore size={14} /> : <Archive size={14} />}
+          </Act>
         </div>
       )}
     </div>
@@ -432,70 +495,112 @@ function RepoNode({ rg, grip }: { rg: RepoGroup; grip?: ReactNode }) {
   );
 }
 
-/** The repo being dragged (drag data is unreadable during dragover). */
-let draggingRepo: { id: string; machineId: string } | undefined;
+/** What is being dragged, and in which list (drag data is unreadable during dragover). */
+let dragging: { scope: string; id: string } | undefined;
 
-/** Put `moved` before or after `target` in this lane's order, keeping the rest of the saved order. */
-function reorderRepos(laneIds: string[], moved: string, target: string, after: boolean): string[] {
-  const lane = laneIds.filter((id) => id !== moved);
-  const at = lane.indexOf(target);
-  lane.splice(at < 0 ? lane.length : at + (after ? 1 : 0), 0, moved);
-  const saved = useStore.getState().settings.repoOrder ?? [];
-  return [...lane, ...saved.filter((id) => !lane.includes(id))];
+/** `ids` with `moved` placed before or after `target`. */
+function placeIn(ids: string[], moved: string, target: string, after: boolean): string[] {
+  const out = ids.filter((id) => id !== moved);
+  const at = out.indexOf(target);
+  out.splice(at < 0 ? out.length : at + (after ? 1 : 0), 0, moved);
+  return out;
+}
+
+/**
+ * Drag to reorder within one list: a lane's repos, a repo's worktrees or a worktree's sessions.
+ * `grip` goes on the handle, `drop` on the element that takes the drop; lists nest, so events
+ * stop at the list they belong to.
+ */
+function useReorder(scope: string, id: string, ids: string[], save: (order: string[]) => void, dragImage: string) {
+  const [side, setSide] = useState<'before' | 'after' | null>(null);
+  const grip = {
+    draggable: true,
+    onClick: (e: MouseEvent) => e.stopPropagation(),
+    onDragStart: (e: DragEvent<HTMLElement>) => {
+      e.stopPropagation();
+      dragging = { scope, id };
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', id);
+      const el = e.currentTarget.closest(dragImage);
+      if (el) e.dataTransfer.setDragImage(el, 24, 20);
+    },
+    onDragEnd: () => (dragging = undefined),
+  };
+  const drop = {
+    onDragOver: (e: DragEvent<HTMLElement>) => {
+      if (!dragging || dragging.scope !== scope) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (dragging.id === id) return;
+      e.dataTransfer.dropEffect = 'move';
+      const r = e.currentTarget.getBoundingClientRect();
+      setSide(e.clientY < r.top + r.height / 2 ? 'before' : 'after');
+    },
+    onDragLeave: (e: DragEvent<HTMLElement>) => {
+      if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setSide(null);
+    },
+    onDrop: (e: DragEvent<HTMLElement>) => {
+      if (!dragging || dragging.scope !== scope) return;
+      e.preventDefault();
+      e.stopPropagation();
+      const moved = dragging.id;
+      const at = side;
+      setSide(null);
+      dragging = undefined;
+      if (moved !== id && at) save(placeIn(ids, moved, id, at === 'after'));
+    },
+  };
+  return { grip, drop, dropClass: side ? ` drop-${side}` : '' };
+}
+
+function Grip({ title, props }: { title: string; props: ReturnType<typeof useReorder>['grip'] }) {
+  return (
+    <span className="grip" title={title} {...props}>
+      <GripVertical size={13} />
+    </span>
+  );
+}
+
+function saveOrder(scope: string) {
+  return (order: string[]) => void api.settings({ order: { [scope]: order } });
 }
 
 function RepoBlock({ rg, laneIds }: { rg: RepoGroup; laneIds: string[] }) {
-  const [drop, setDrop] = useState<'before' | 'after' | null>(null);
-  const grip = (
-    <span
-      className="repo-grip"
-      draggable
-      title="Drag to reorder repos"
-      onClick={(e) => e.stopPropagation()}
-      onDragStart={(e) => {
-        draggingRepo = { id: rg.repo.id, machineId: rg.machineId };
-        e.dataTransfer.effectAllowed = 'move';
-        e.dataTransfer.setData('text/plain', rg.repo.id);
-        const block = (e.currentTarget as HTMLElement).closest('.repo-block');
-        if (block) e.dataTransfer.setDragImage(block, 24, 24);
-      }}
-      onDragEnd={() => (draggingRepo = undefined)}
-    >
-      <GripVertical size={14} />
-    </span>
+  const { grip, drop, dropClass } = useReorder(
+    `repo:${rg.machineId}`,
+    rg.repo.id,
+    laneIds,
+    (lane) => {
+      // this lane's order first, then the rest of the saved order (other machines' repos)
+      const saved = useStore.getState().settings.repoOrder ?? [];
+      void api.settings({ repoOrder: [...lane, ...saved.filter((id) => !lane.includes(id))] });
+    },
+    '.repo-block',
   );
+  const wtIds = rg.groups.map((g) => g.wt.id);
   return (
-    <div
-      className={`repo-block${drop ? ` drop-${drop}` : ''}`}
-      onDragOver={(e) => {
-        if (!draggingRepo || draggingRepo.machineId !== rg.machineId || draggingRepo.id === rg.repo.id) return;
-        e.preventDefault();
-        e.dataTransfer.dropEffect = 'move';
-        const r = e.currentTarget.getBoundingClientRect();
-        setDrop(e.clientY < r.top + r.height / 2 ? 'before' : 'after');
-      }}
-      onDragLeave={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setDrop(null);
-      }}
-      onDrop={(e) => {
-        e.preventDefault();
-        const moved = draggingRepo?.id;
-        const side = drop;
-        setDrop(null);
-        draggingRepo = undefined;
-        if (moved && side) void api.settings({ repoOrder: reorderRepos(laneIds, moved, rg.repo.id, side === 'after') });
-      }}
-    >
+    <div className={`repo-block${dropClass}`} {...drop}>
       <div>
-        <RepoNode rg={rg} grip={grip} />
+        <RepoNode rg={rg} grip={<Grip title="Drag to reorder repos" props={grip} />} />
       </div>
       <div className="wt-list">
         {rg.groups.map((g) => (
-          <div className="wt-row" key={g.wt.id}>
-            <WorktreeNode g={g} rg={rg} />
+          <WorktreeRow key={g.wt.id} g={g} rg={rg} wtIds={wtIds} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+function WorktreeRow({ g, rg, wtIds }: { g: WtGroup; rg: RepoGroup; wtIds: string[] }) {
+  const { grip, drop, dropClass } = useReorder(`wt:${rg.key}`, g.wt.id, wtIds, saveOrder(`wt:${rg.key}`), '.wt-row');
+  const sessionKeys = g.sessions.map((s) => s.key);
+  return (
+          <div className={`wt-row${g.archived ? ' archived' : ''}${dropClass}`} {...drop}>
+            <WorktreeNode g={g} rg={rg} grip={<Grip title="Drag to reorder worktrees" props={grip} />} />
             <div className="sessions">
               {g.sessions.map((s) => (
-                <SessionCard key={s.key} s={s} />
+                <OrderedSession key={s.key} s={s} scope={`s:${g.wt.id}`} keys={sessionKeys} />
               ))}
               {!g.sessions.length && g.wt.exists && (
                 <div className="no-sessions">
@@ -509,8 +614,15 @@ function RepoBlock({ rg, laneIds }: { rg: RepoGroup; laneIds: string[] }) {
               <PastSessions id={g.wt.id} past={g.past} />
             </div>
           </div>
-        ))}
-      </div>
+  );
+}
+
+/** A session card that can be dragged to another place within its worktree. */
+function OrderedSession({ s, scope, keys }: { s: SessionView; scope: string; keys: string[] }) {
+  const { grip, drop, dropClass } = useReorder(scope, s.key, keys, saveOrder(scope), '.node.session');
+  return (
+    <div className={`s-slot${dropClass}`} {...drop}>
+      <SessionCard s={s} grip={keys.length > 1 ? <Grip title="Drag to reorder sessions" props={grip} /> : undefined} />
     </div>
   );
 }
@@ -761,6 +873,7 @@ export function MapView() {
       now: s.now,
       expandedRepos: s.expandedRepos,
       hub: s.hub,
+      showArchived: s.showArchived,
     })),
   );
   const hovered = useStore((s) => s.hovered);
@@ -787,6 +900,9 @@ export function MapView() {
               <StatusDot tone="idle" /> idle
             </span>
             <span>
+              <StatusDot tone="cold" /> cache cold
+            </span>
+            <span>
               <StatusDot tone="interrupted" /> interrupted
             </span>
             <span>
@@ -797,6 +913,7 @@ export function MapView() {
             </span>
           </div>
           <span className="spacer" />
+          <ArchivedToggle />
           {conflicts > 0 && (
             <span className="chip danger" title="The same issue is being worked on in more than one place">
               <AlertTriangle size={12} /> {plural(conflicts, 'issue conflict')}

@@ -437,6 +437,23 @@ function build(): Demo {
     store.setMeta(evalKey, { issue: { repoId: PIPELINE, number: 517 } });
   };
 
+  // made-up usage (USD at API prices over 5 hours / 7 days) for the usage panel
+  const usage: Record<string, [number, number]> = {
+    [ids.api]: [18.4, 96.2],
+    [ids.web]: [9.1, 41.8],
+    [ids.cartApi]: [6.3, 22.5],
+    [ids.eval]: [3.2, 15.7],
+    [ids.dag]: [0, 28.4],
+    [ids.release]: [1.9, 12.3],
+    [ids.ingest]: [0.8, 9.6],
+    [ids.notes]: [0, 3.1],
+    [ids.tokens]: [0, 6.2],
+  };
+  for (const s of [...studioSessions, ...labSessions, ...macSessions]) {
+    const u = usage[s.sessionId];
+    if (u) s.usage = { h5: { cost: u[0], tokens: Math.round(u[0] * 3.1e6) }, d7: { cost: u[1], tokens: Math.round(u[1] * 3.1e6) } };
+  }
+
   const entities = (machineId: string, repos: RepoInfo[], worktrees: WorktreeInfo[], sessions: SessionInfo[]): AgentEntities => ({ repos, worktrees, sessions: sessions.filter((s) => s.machineId === machineId) });
   return {
     machines: [

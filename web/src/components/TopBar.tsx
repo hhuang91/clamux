@@ -5,6 +5,7 @@ import { useStore, ui, type View } from '../store';
 import type { Attention } from '../lib/model';
 import type { SessionView } from '@shared/types';
 import { BrandMark, StatusDot } from './ui';
+import { UsagePill } from './Usage';
 
 export function TopBar({ attention, theme }: { attention: Record<Attention, SessionView[]>; theme: 'light' | 'dark' }) {
   const { view, connected, hub, working, openIssues, railOpen, canGoBack } = useStore(
@@ -70,6 +71,7 @@ export function TopBar({ attention, theme }: { attention: Record<Attention, Sess
             <StatusDot tone="done" /> {done} done
           </button>
         )}
+        <UsagePill />
       </div>
       <button className="btn small primary" onClick={() => ui.open({ kind: 'new-session' })}>
         <Plus size={14} /> New session

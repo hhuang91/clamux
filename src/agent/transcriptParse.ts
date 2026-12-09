@@ -126,6 +126,15 @@ function clip(s: string, n = MAX_TEXT): string {
   return t.length > n ? t.slice(0, n - 1).trimEnd() + '…' : t;
 }
 
+/** Limits for text people read in the conversation (generous: a page holds at most a few hundred items). */
+const READ = { reply: 100_000, prompt: 50_000, message: 50_000, plan: 100_000, caption: 4_000, note: 8_000 };
+
+/** Whole text, or the start with a visible note (never a silent cut mid-sentence). */
+function clipRead(s: string, n: number): string {
+  const t = s.trim();
+  return t.length > n ? `${t.slice(0, n).trimEnd()}\n\n*(clamux shows the first ${n.toLocaleString('en-US')} of ${t.length.toLocaleString('en-US')} characters: the rest is in the terminal.)*` : t;
+}
+
 function firstLine(s: string): string {
   const line = s.trim().split(/\r?\n/)[0] ?? '';
   return clip(line, 140);
@@ -442,27 +451,27 @@ export function conversationItems(entries: Record<string, unknown>[]): { items: 
       // messages clamux delivered (recorded as hook output, not as a prompt)
       const delivered = text.includes('[clamux] Message from') ? parseClamuxMessages(text) : [];
       if (delivered.length) {
-        for (const d of delivered) items.push({ kind: 'clamux', from: d.from, text: clip(d.text, 6000), at });
+        for (const d of delivered) items.push({ kind: 'clamux', from: d.from, text: clipRead(d.text, READ.message), at });
         continue;
       }
       const c = cleanPrompt(text || (images ? '[image]' : ''));
-      if (c) items.push({ kind: 'user', text: c.isCommand ? c.text : clip(text.replace(STRIP_BLOCKS, '').trim() || c.text, 4000), at });
+      if (c) items.push({ kind: 'user', text: c.isCommand ? c.text : clipRead(text.replace(STRIP_BLOCKS, '').trim() || c.text, READ.prompt), at });
     } else if (entry.type === 'assistant') {
       const msg = entry.message as Record<string, unknown> | undefined;
       const content = msg?.content;
       if (!Array.isArray(content)) continue;
       for (const block of content as Record<string, unknown>[]) {
         if (block?.type === 'text' && typeof block.text === 'string' && block.text.trim()) {
-          items.push({ kind: 'assistant', text: clip(block.text, 6000), at });
+          items.push({ kind: 'assistant', text: clipRead(block.text, READ.reply), at });
         } else if (block?.type === 'tool_use' && typeof block.name === 'string') {
           const input = (block.input ?? {}) as Record<string, unknown>;
           if (block.name === 'SendUserFile') {
             const files = Array.isArray(input.files) ? (input.files as unknown[]).filter((f): f is string => typeof f === 'string') : typeof input.file === 'string' ? [input.file] : [];
-            items.push({ kind: 'artifact', files, text: clip(str(input.caption), 1000), at });
+            items.push({ kind: 'artifact', files, text: clipRead(str(input.caption), READ.caption), at });
             continue;
           }
           if (block.name === 'ExitPlanMode' && typeof input.plan === 'string') {
-            items.push({ kind: 'plan', text: clip(input.plan, 12000), at });
+            items.push({ kind: 'plan', text: clipRead(input.plan, READ.plan), at });
             continue;
           }
           toolIndex.set(str(block.id), items.length);
@@ -470,7 +479,7 @@ export function conversationItems(entries: Record<string, unknown>[]): { items: 
         }
       }
     } else if (entry.type === 'system' && entry.subtype === 'away_summary' && typeof entry.content === 'string') {
-      items.push({ kind: 'system', text: clip(entry.content, 2000), at });
+      items.push({ kind: 'system', text: clipRead(entry.content, READ.note), at });
     } else if (entry.type === 'system' && entry.subtype === 'compact_boundary') {
       const meta = (entry.compactMetadata ?? {}) as Record<string, unknown>;
       const kTok = (n: unknown) => (typeof n === 'number' ? `${Math.round(n / 1000)}k` : '?');

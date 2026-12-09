@@ -146,6 +146,8 @@ export interface WtGroup {
   past: SessionView[];
   pr?: PullRequest;
   activeAt: number;
+  /** archived by the user (shown while one of its sessions runs, or when archived items are shown) */
+  archived?: boolean;
 }
 
 export interface RepoGroup {
@@ -181,13 +183,21 @@ function sortSessions(list: SessionView[]): SessionView[] {
   );
 }
 
-export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 'sessions' | 'prs' | 'settings' | 'now' | 'expandedRepos' | 'hub'>): Lane[] {
+export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 'sessions' | 'prs' | 'settings' | 'now' | 'expandedRepos' | 'hub'> & { showArchived?: boolean }): Lane[] {
   const { settings, now } = st;
   const lanes: Lane[] = [];
   const machines = Object.values(st.machines).sort(
     (a, b) => Number(b.isHub) - Number(a.isHub) || Number(b.online) - Number(a.online) || a.label.localeCompare(b.label),
   );
   const allSessions = Object.values(st.sessions);
+  const archivedWt = new Set(settings.archivedWorktrees ?? []);
+  /** the user's arrangement first (what is not in it keeps its default place after) */
+  const ranked = <T,>(list: T[], key: string, idOf: (t: T) => string): T[] => {
+    const order = settings.order?.[key];
+    if (!order?.length) return list;
+    const at = new Map(order.map((id, i) => [id, i]));
+    return list.sort((a, b) => (at.get(idOf(a)) ?? Number.MAX_SAFE_INTEGER) - (at.get(idOf(b)) ?? Number.MAX_SAFE_INTEGER));
+  };
   for (const machine of machines) {
     const mine = allSessions.filter((s) => s.machineId === machine.id);
     const counts = { working: 0, waiting: 0, live: 0, interrupted: 0 };
@@ -202,8 +212,9 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
     const byWt = new Map<string, { visible: SessionView[]; past: SessionView[] }>();
     const byFolder = new Map<string, { visible: SessionView[]; past: SessionView[] }>();
     for (const s of mine) {
-      if (s.meta.hidden) continue;
-      const vis = visibleOnMap(s, settings, now);
+      // archived sessions: only when archived items are shown
+      if (s.meta.hidden && !st.showArchived) continue;
+      const vis = s.meta.hidden ? visibleOnMap({ ...s, meta: { ...s.meta, hidden: false } }, settings, now) : visibleOnMap(s, settings, now);
       if (!vis && (isHeadless(s) && settings.hideHeadless)) continue;
       const bucketMap = s.worktreeId && st.worktrees[s.worktreeId] ? byWt : byFolder;
       const k = s.worktreeId && st.worktrees[s.worktreeId] ? s.worktreeId : s.cwd.toLowerCase();
@@ -221,7 +232,10 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
       if (!rg) repoMap.set(key, (rg = { key, repo, machineId: machine.id, groups: [], hidden: [], live: 0 }));
       const expanded = !!st.expandedRepos[key];
       if (!b.visible.length && !expanded) continue;
-      sortSessions(b.visible);
+      const archived = archivedWt.has(wtId);
+      // an archived worktree stays off the map, unless one of its sessions is running
+      if (archived && !st.showArchived && !b.visible.some((s) => s.presence === 'live')) continue;
+      ranked(sortSessions(b.visible), `s:${wtId}`, (s) => s.key);
       sortSessions(b.past);
       rg.live += b.visible.filter((s) => s.presence === 'live').length;
       rg.groups.push({
@@ -230,22 +244,25 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
         past: b.past,
         pr: prForBranch(repo.id, wt.branch, st.prs),
         activeAt: Math.max(0, ...b.visible.map((s) => s.lastActivityAt ?? 0)),
+        archived: archived || undefined,
       });
     }
     // worktrees without visible sessions: listed when the repo is expanded
     for (const wt of Object.values(st.worktrees)) {
       if (wt.machineId !== machine.id || !wt.exists) continue;
+      if (archivedWt.has(wt.id) && !st.showArchived) continue;
       const key = `${machine.id}|${wt.repoId}`;
       const rg = repoMap.get(key);
       if (!rg) continue;
       if (rg.groups.some((g) => g.wt.id === wt.id)) continue;
       if (st.expandedRepos[key]) {
-        rg.groups.push({ wt, sessions: [], past: byWt.get(wt.id)?.past ?? [], pr: prForBranch(wt.repoId, wt.branch, st.prs), activeAt: 0 });
+        rg.groups.push({ wt, sessions: [], past: byWt.get(wt.id)?.past ?? [], pr: prForBranch(wt.repoId, wt.branch, st.prs), activeAt: 0, archived: archivedWt.has(wt.id) || undefined });
       } else rg.hidden.push(wt);
     }
     const repos = [...repoMap.values()].filter((r) => r.groups.length);
     for (const r of repos) {
       r.groups.sort((a, b) => Number(b.wt.isMain) - Number(a.wt.isMain) || Number(b.wt.exists) - Number(a.wt.exists) || a.wt.path.localeCompare(b.wt.path));
+      ranked(r.groups, `wt:${r.key}`, (g) => g.wt.id);
     }
     // the order the user arranged first; the rest: repos with live sessions, then by name
     const order = new Map((settings.repoOrder ?? []).map((id, i) => [id, i]));

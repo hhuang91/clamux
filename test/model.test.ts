@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { DEFAULT_SETTINGS, type SessionView } from '../src/shared/types.js';
-import { attentionOf, statusOf, titleOf } from '../web/src/lib/model.js';
+import { attentionOf, buildLanes, statusOf, titleOf } from '../web/src/lib/model.js';
 
 const NOW = Date.UTC(2026, 11, 7, 12);
 const MIN = 60_000;
@@ -47,5 +47,45 @@ describe('labels', () => {
     expect(statusOf(session({ activity: 'working' }), DEFAULT_SETTINGS, NOW).tone).toBe('working');
     expect(statusOf(session({ cacheExpiresAt: NOW - 1 }), DEFAULT_SETTINGS, NOW).tone).toBe('cold');
     expect(statusOf(session({ presence: 'interrupted' }), DEFAULT_SETTINGS, NOW).label).toBe('Interrupted');
+  });
+});
+
+describe('map arrangement', () => {
+  const wt = (id: string, extra: Record<string, unknown> = {}) => ({ id, machineId: 'm', repoId: 'r', path: `/w/${id}`, branch: id, isMain: false, exists: true, ...extra });
+  function lanes(settings: Partial<typeof DEFAULT_SETTINGS>, sessions: SessionView[], showArchived = false) {
+    return buildLanes({
+      machines: { m: { id: 'm', hostname: 'pc', label: 'pc', platform: 'win32', user: 'u', homeDir: '/', claudeDir: '/.claude', agentVersion: '0.3.0', capabilities: { git: true, gh: false, claude: true, terminal: true, editor: false }, online: true, isHub: true, lastSeen: NOW, hue: 0 } },
+      repos: { r: { id: 'r', name: 'app', checkouts: [{ machineId: 'm', mainPath: '/w/main' }] } } as never,
+      worktrees: { main: wt('main', { isMain: true }), a: wt('a'), b: wt('b') } as never,
+      sessions: Object.fromEntries(sessions.map((s) => [s.key, s])),
+      prs: {},
+      settings: { ...DEFAULT_SETTINGS, ...settings },
+      now: NOW,
+      expandedRepos: {},
+      hub: undefined,
+      showArchived,
+    });
+  }
+  const s = (key: string, wtId: string, extra: Partial<SessionView> = {}) => session({ key, sessionId: key, machineId: 'm', worktreeId: wtId, repoId: 'r', presence: 'live', activity: 'idle', lastActivityAt: NOW - MIN, ...extra });
+
+  it('puts worktrees and sessions in the order the user arranged', () => {
+    const list = [s('s1', 'a'), s('s2', 'a'), s('s3', 'b')];
+    const repo = lanes({ order: { 'wt:m|r': ['b', 'a'], 's:a': ['s2', 's1'] } }, list)[0]!.repos[0]!;
+    expect(repo.groups.map((g) => g.wt.id)).toEqual(['b', 'a']);
+    expect(repo.groups.find((g) => g.wt.id === 'a')!.sessions.map((x) => x.key)).toEqual(['s2', 's1']);
+  });
+
+  it('keeps archived worktrees and sessions off the map unless asked, but never hides running work', () => {
+    const idle = [s('s1', 'a', { meta: { hidden: true } }), s('s2', 'a'), s('s3', 'b', { presence: 'ended', activity: 'unknown' })];
+    let repo = lanes({ archivedWorktrees: ['b'] }, idle)[0]!.repos[0]!;
+    expect(repo.groups.map((g) => g.wt.id)).toEqual(['a']);
+    expect(repo.groups[0]!.sessions.map((x) => x.key)).toEqual(['s2']);
+    // shown on request, marked as archived
+    repo = lanes({ archivedWorktrees: ['b'] }, idle, true)[0]!.repos[0]!;
+    expect(repo.groups.map((g) => [g.wt.id, !!g.archived])).toEqual([['a', false], ['b', true]]);
+    expect(repo.groups[0]!.sessions.map((x) => x.key).sort()).toEqual(['s1', 's2']);
+    // a running session brings its archived worktree back
+    repo = lanes({ archivedWorktrees: ['b'] }, [s('s3', 'b', { activity: 'working' })])[0]!.repos[0]!;
+    expect(repo.groups.map((g) => [g.wt.id, !!g.archived])).toEqual([['b', true]]);
   });
 });

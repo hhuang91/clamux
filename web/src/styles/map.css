@@ -676,8 +676,8 @@ button.lane-badge:hover {
   scroll-margin: 70px 0;
 }
 
-/* reordering repos: a grip on the repo card, a line where it will land */
-.repo-grip {
+/* reordering repos, worktrees and sessions: a grip on the card, a line where it will land */
+.grip {
   display: inline-flex;
   margin-left: -6px;
   color: var(--text-3);
@@ -685,16 +685,174 @@ button.lane-badge:hover {
   opacity: 0;
   transition: opacity 0.12s;
 }
-.repo-node:hover .repo-grip,
-.repo-grip:focus-visible {
+.repo-node:hover .grip,
+.wt-node:hover .grip,
+.node.session:hover .grip,
+.grip:focus-visible {
   opacity: 1;
 }
-.repo-grip:active {
+.grip:active {
   cursor: grabbing;
 }
-.repo-block.drop-before {
+.repo-block.drop-before,
+.wt-row.drop-before,
+.s-slot.drop-before {
   box-shadow: 0 -3px 0 0 var(--accent);
 }
-.repo-block.drop-after {
+.repo-block.drop-after,
+.wt-row.drop-after,
+.s-slot.drop-after {
   box-shadow: 0 3px 0 0 var(--accent);
+}
+.s-slot {
+  border-radius: var(--r);
+}
+.wt-node .branch .grip,
+.s-top .grip {
+  margin-left: -4px;
+}
+/* archived worktrees and sessions, when shown */
+.node.session.archived,
+.wt-row.archived > .wt-node {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.usage-win + .usage-win {
+  margin-top: 18px;
+}
+.usage-win-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+.usage-total {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.usage-rows {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.usage-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  column-gap: 8px;
+  row-gap: 4px;
+  align-items: baseline;
+  width: 100%;
+  padding: 6px 6px 7px;
+  border: none;
+  border-radius: var(--r-s);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+  text-align: left;
+  cursor: pointer;
+}
+.usage-row:hover:not(:disabled) {
+  background: var(--surface-hover);
+}
+.usage-row:disabled {
+  cursor: default;
+  color: var(--text-2);
+}
+.usage-machine {
+  color: var(--text-3);
+}
+.usage-share,
+.usage-cost {
+  font-variant-numeric: tabular-nums;
+  color: var(--text-2);
+}
+.usage-share {
+  font-weight: 600;
+  color: var(--text);
+}
+.usage-bar {
+  grid-column: 1 / -1;
+  display: block;
+  height: 6px;
+}
+.usage-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 0 3px 3px 0;
+  background: var(--usage-bar);
+}
+.usage-row.others .usage-bar > span {
+  background: var(--usage-other);
+}
+.usage-note {
+  margin: 16px 0 0;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text-3);
+}
+
+/* usage: a pill in the top bar and the dropdown it opens */
+.usage-pill-wrap {
+  position: relative;
+}
+.pill.on {
+  border-color: var(--border-strong);
+  background: var(--surface-hover);
+}
+.usage-pop {
+  /* one hue for every bar (ranked bars), gray for the folded tail */
+  --usage-bar: #257de0;
+  --usage-other: #bdb8af;
+  position: absolute;
+  top: calc(100% + 8px);
+  right: 0;
+  z-index: 40;
+  width: 340px;
+  max-height: min(78vh, 720px);
+  overflow: auto;
+  padding: 14px 14px 16px;
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface);
+  box-shadow: var(--shadow-2, 0 12px 32px rgba(0, 0, 0, 0.18));
+}
+[data-theme='dark'] .usage-pop {
+  --usage-bar: #338ced;
+  --usage-other: #5d5850;
+}
+.usage-line {
+  display: flex;
+  gap: 10px;
+  align-items: baseline;
+  margin-top: 8px;
+  font-size: 12.5px;
+  color: var(--text-2);
+}
+.usage-line .k {
+  flex: none;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+.usage-line b {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* earlier sessions: the toggle, and "Archive all" once they are shown */
+.past-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.past-row.archived {
+  opacity: 0.55;
+  border-style: dashed;
+  border-color: var(--border);
 }

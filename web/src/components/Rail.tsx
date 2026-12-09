@@ -168,7 +168,7 @@ export function Rail() {
             {m.isHub && <span className="muted">hub</span>}
             <span className="spacer" />
             {m.online ? <span className="muted">{liveCounts[m.id] ?? 0} live</span> : <span className="muted">offline {ago(m.lastSeen, now)}</span>}
-            <StatusDot tone={m.online ? 'done' : 'ended'} />
+            <StatusDot tone={m.online ? 'done' : 'offline'} />
           </div>
         ))}
         <button className="btn small ghost" style={{ justifyContent: 'flex-start' }} onClick={() => ui.open({ kind: 'add-machine' })}>

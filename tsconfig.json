@@ -23,6 +23,7 @@
     "test/**/*.ts"
   ],
   "exclude": [
-    "test/model.test.ts"
+    "test/model.test.ts",
+    "test/markdown.test.ts"
   ]
 }

@@ -8,7 +8,8 @@ import {
   CircleDot,
   Code2,
   ExternalLink,
-  EyeOff,
+  Archive,
+  ArchiveRestore,
   FolderOpen,
   GitBranch,
   Link2,
@@ -37,6 +38,7 @@ import { ui, useStore } from '../store';
 import { CacheRing, CopyButton, GitHubMark, StatusDot, TimeAgo } from './ui';
 import { ArtifactsSection } from './Artifacts';
 import { senderName } from './Chat';
+import { money, share, usageTotal } from './Usage';
 
 function resumeCommand(platform: string, s: SessionView): string {
   const cwd = s.cwdExists ? s.cwd : (s.originCwd ?? s.cwd);
@@ -87,6 +89,20 @@ function TitleEditor({ s }: { s: SessionView }) {
         <Pencil size={12} />
       </button>
     </h2>
+  );
+}
+
+/** This session's share of all sessions' usage (weighted by API price), over 5 hours and 7 days. */
+function SessionUsageLine({ s }: { s: SessionView }) {
+  const totals = useStore(useShallow((st) => ({ h5: usageTotal(st.sessions, 'h5'), d7: usageTotal(st.sessions, 'd7') })));
+  if (!s.usage?.d7.cost) return null;
+  return (
+    <div className="usage-line" title="Share of all sessions' usage, weighted by API list price (subagents included). Not a bill.">
+      <span className="k">Usage</span>
+      <span>
+        <b>{share(s.usage.h5.cost, totals.h5)}</b> of the last 5 hours ({money(s.usage.h5.cost)}) · <b>{share(s.usage.d7.cost, totals.d7)}</b> of the last 7 days ({money(s.usage.d7.cost)})
+      </span>
+    </div>
   );
 }
 
@@ -434,8 +450,12 @@ export function Drawer() {
           <button className={`icon-btn${s.meta.pinned ? ' active' : ''}`} title={s.meta.pinned ? 'Unpin' : 'Pin to the map'} onClick={() => void api.meta(s.key, { pinned: !s.meta.pinned || undefined })}>
             <Pin size={14} />
           </button>
-          <button className="icon-btn" title="Hide this session" onClick={() => (void api.meta(s.key, { hidden: true }), ui.select(undefined))}>
-            <EyeOff size={14} />
+          <button
+            className="icon-btn"
+            title={s.meta.hidden ? 'Unarchive: show it on the map again' : 'Archive: take it off the map (Archived in the map toolbar shows it again)'}
+            onClick={() => (s.meta.hidden ? void api.meta(s.key, { hidden: false }) : (void api.meta(s.key, { hidden: true }), ui.select(undefined)))}
+          >
+            {s.meta.hidden ? <ArchiveRestore size={14} /> : <Archive size={14} />}
           </button>
         </div>
       </div>
@@ -533,6 +553,7 @@ export function Drawer() {
               </div>
             </div>
           </div>
+          <SessionUsageLine s={s} />
         </div>
 
         <div className="section">

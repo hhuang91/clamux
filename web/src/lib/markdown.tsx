@@ -49,6 +49,93 @@ function cells(line: string): string[] {
     .map((c) => c.trim());
 }
 
+/** "  - text", "3. text", "2)" (an empty item is allowed): indent, marker, text */
+const LIST_ITEM = /^([ \t]*)([-*+]|\d{1,9}[.)])(?:[ \t]+(.*)|[ \t]*)$/;
+
+interface ListItem {
+  text: string;
+  /** lists nested under this item */
+  children: List[];
+}
+
+interface List {
+  ordered: boolean;
+  start: number;
+  items: ListItem[];
+}
+
+function indentOf(s: string): number {
+  return s.replace(/\t/g, '    ').length;
+}
+
+/**
+ * A list starting at lines[i], with the lists nested in it: an item indented at least 2 columns
+ * more than its list starts a nested list (Claude writes 2, 3 or 4 spaces). Blank lines inside a
+ * list keep it going when the list continues after them.
+ */
+function parseList(lines: string[], i: number): { list: List; next: number } {
+  const first = LIST_ITEM.exec(lines[i]!)!;
+  const indent = indentOf(first[1]!);
+  const ordered = /\d/.test(first[2]!);
+  const list: List = { ordered, start: ordered ? Number.parseInt(first[2]!, 10) : 1, items: [] };
+  while (i < lines.length) {
+    const line = lines[i]!;
+    if (!line.trim()) {
+      // a blank line: the list goes on if what follows still belongs to it
+      let j = i + 1;
+      while (j < lines.length && !lines[j]!.trim()) j++;
+      const after = lines[j];
+      const m = after !== undefined ? LIST_ITEM.exec(after) : null;
+      const continues = after !== undefined && ((m && indentOf(m[1]!) >= indent && (indentOf(m[1]!) >= indent + 2 || /\d/.test(m[2]!) === ordered)) || (!m && indentOf(/^[ \t]*/.exec(after)![0]) >= indent + 2 && list.items.length > 0));
+      if (!continues) break;
+      i = j;
+      continue;
+    }
+    const m = LIST_ITEM.exec(line);
+    if (m) {
+      const at = indentOf(m[1]!);
+      if (at < indent) break; // back to the parent list
+      if (at >= indent + 2) {
+        // deeper: a list nested in the last item
+        const nested = parseList(lines, i);
+        if (!list.items.length) list.items.push({ text: '', children: [] });
+        list.items[list.items.length - 1]!.children.push(nested.list);
+        i = nested.next;
+        continue;
+      }
+      if (/\d/.test(m[2]!) !== ordered) break; // numbers turn into bullets (or back): a new list
+      list.items.push({ text: m[3] ?? '', children: [] });
+      i++;
+      continue;
+    }
+    // an indented line without a marker continues the last item's text
+    if (indentOf(/^[ \t]*/.exec(line)![0]) >= indent + 2 && list.items.length) {
+      const last = list.items[list.items.length - 1]!;
+      last.text = last.text ? `${last.text} ${line.trim()}` : line.trim();
+      i++;
+      continue;
+    }
+    break;
+  }
+  return { list, next: i };
+}
+
+function renderList(list: List, keyBase: string): ReactNode {
+  const items = list.items.map((it, j) => (
+    <li key={j}>
+      {inline(it.text, `${keyBase}-${j}`)}
+      {it.children.map((c, k) => renderList(c, `${keyBase}-${j}-${k}`))}
+    </li>
+  ));
+  return list.ordered ? (
+    <ol key={keyBase} start={list.start !== 1 ? list.start : undefined}>
+      {items}
+    </ol>
+  ) : (
+    <ul key={keyBase}>{items}</ul>
+  );
+}
+
 export function Markdown({ text }: { text: string }) {
   const lines = text.replace(/\r\n/g, '\n').split('\n');
   const blocks: ReactNode[] = [];
@@ -106,17 +193,10 @@ export function Markdown({ text }: { text: string }) {
       );
       continue;
     }
-    if (/^\s*([-*+]|\d+[.)])\s+/.test(line)) {
-      const ordered = /^\s*\d+[.)]/.test(line);
-      const items: string[] = [];
-      while (i < lines.length && /^\s*([-*+]|\d+[.)])\s+/.test(lines[i]!)) {
-        let item = lines[i]!.replace(/^\s*([-*+]|\d+[.)])\s+/, '');
-        i++;
-        while (i < lines.length && /^\s{2,}\S/.test(lines[i]!) && !/^\s*([-*+]|\d+[.)])\s+/.test(lines[i]!)) item += ' ' + lines[i++]!.trim();
-        items.push(item);
-      }
-      const children = items.map((it, j) => <li key={j}>{inline(it, `li${key}-${j}`)}</li>);
-      blocks.push(ordered ? <ol key={key++}>{children}</ol> : <ul key={key++}>{children}</ul>);
+    if (LIST_ITEM.test(line)) {
+      const { list, next } = parseList(lines, i);
+      blocks.push(renderList(list, `l${key++}`));
+      i = next;
       continue;
     }
     if (/^>\s?/.test(line)) {
@@ -126,7 +206,7 @@ export function Markdown({ text }: { text: string }) {
       continue;
     }
     const para: string[] = [];
-    while (i < lines.length && lines[i]!.trim() && !/^(```|#{1,6}\s|>\s?|\s*([-*+]|\d+[.)])\s+)/.test(lines[i]!)) para.push(lines[i++]!);
+    while (i < lines.length && lines[i]!.trim() && !/^(```|#{1,6}\s|>\s?)/.test(lines[i]!) && !LIST_ITEM.test(lines[i]!)) para.push(lines[i++]!);
     blocks.push(
       <p key={key++}>
         {para.map((p, j) => (

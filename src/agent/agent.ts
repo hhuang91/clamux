@@ -8,7 +8,7 @@ import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentDelta, AgentEntities, AgentEvent, BranchList, PeerInfo } from '../shared/protocol.js';
-import type { MachineInfo, RepoInfo, SessionActivity, SessionInfo, SessionPlugin, SessionPresence, WorktreeInfo } from '../shared/types.js';
+import type { MachineInfo, RepoInfo, SessionActivity, SessionInfo, SessionPlugin, SessionPresence, SessionUsage, WorktreeInfo } from '../shared/types.js';
 import { baseName, relativeInside } from '../shared/paths.js';
 import type { ClamuxConfig } from '../util/config.js';
 import { VERSION, clamuxHome } from '../util/config.js';
@@ -23,6 +23,7 @@ import { previewFile } from './artifacts.js';
 import { bundledPluginVersion, readPluginInstall, type PluginInstall } from './pluginState.js';
 import { SessionRegistry } from './registry.js';
 import { TranscriptIndex } from './transcripts.js';
+import { UsageIndex } from './usage.js';
 
 const log = logger('agent');
 
@@ -77,6 +78,7 @@ export class Agent extends EventEmitter {
   readonly transcripts: TranscriptIndex;
   readonly repos: RepoScanner;
   readonly hooks: HookIngest;
+  readonly usage: UsageIndex;
   readonly mailbox = new Mailbox();
   readonly launcher: Launcher;
   hub: HubLink | undefined;
@@ -129,6 +131,7 @@ export class Agent extends EventEmitter {
     this.transcripts = new TranscriptIndex(path.join(claudeDir, 'projects'), path.join(home, 'transcript-cache.json'));
     this.repos = new RepoScanner(this.machine.id, this.dirMemory);
     this.hooks = new HookIngest(path.join(home, 'spool'));
+    this.usage = new UsageIndex(path.join(claudeDir, 'projects'), path.join(home, 'usage-cache.json'));
   }
 
   async start(): Promise<void> {
@@ -162,12 +165,15 @@ export class Agent extends EventEmitter {
     this.flush();
     this.timers.push(setInterval(() => this.markAll(), 10_000));
     this.timers.push(setInterval(() => this.checkPlugin(), 30_000));
+    // usage reads whole transcripts the first time: in the background, then refresh the sessions
+    void this.usage.start().then(() => this.markAll(), (err) => log.warn('usage scan failed', err));
     void this.repos.refreshStatusesNow();
     log.info(`watching ${this.sessions.size} sessions in ${this.repos.repos.size} repos`);
   }
 
   stop(): void {
     for (const t of this.timers) clearInterval(t);
+    this.usage.stop();
     this.registry.stop();
     this.transcripts.stop();
     this.repos.stop();
@@ -375,6 +381,7 @@ export class Agent extends EventEmitter {
       pendingNotice: noticeFresh && presence === 'live' ? notice : undefined,
       subagentsActive: this.transcripts.subagentsActive(sessionId) || undefined,
       background: live?.status === 'shell' || undefined,
+      usage: this.usageOf(sessionId),
       hooked: h || this.memory.data.plugin[sessionId] ? true : undefined,
       mailbox: this.mailbox.hasWaiter(sessionId) || undefined,
       plugin: live ? this.pluginFor(sessionId, live.startedAt, h?.pluginVersion) : undefined,
@@ -510,6 +517,18 @@ export class Agent extends EventEmitter {
     }
     for (const extra of this.opts.config.extraRepos ?? []) if (relativeInside(extra, dir) !== undefined) return dir;
     throw new Error(`not a folder clamux knows about: ${dir}`);
+  }
+
+  private usageCache: { at: number; map: Map<string, SessionUsage> } | undefined;
+
+  /** A session's weighted usage (totals are computed at most every few seconds, for all sessions at once). */
+  private usageOf(sessionId: string): SessionUsage | undefined {
+    if (!this.usageCache || Date.now() - this.usageCache.at > 5_000) this.usageCache = { at: Date.now(), map: this.usage.totals() };
+    const u = this.usageCache.map.get(sessionId);
+    if (!u) return undefined;
+    // rounded, so a sliding window does not send a delta for every fraction of a cent
+    const r = (w: { cost: number; tokens: number }) => ({ cost: Math.round(w.cost * 1000) / 1000, tokens: w.tokens });
+    return { h5: r(u.h5), d7: r(u.d7) };
   }
 
   /** The clamux plugin was heard from in a session (a hook event or a mailbox poll). */

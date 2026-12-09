@@ -35,7 +35,8 @@
   background: color-mix(in srgb, var(--surface) 88%, transparent);
   backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
-  z-index: 20;
+  /* above the details panel (30), so the usage dropdown opens over it; dialogs stay above */
+  z-index: 35;
 }
 .brand {
   display: flex;

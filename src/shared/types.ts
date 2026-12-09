@@ -227,6 +227,8 @@ export interface SessionInfo {
   subagentsActive?: number;
   /** Its turn ended but a background task still runs; Claude picks up again when it finishes. */
   background?: boolean;
+  /** Token use of the session and its subagents, weighted by API list price (agents from 0.3). */
+  usage?: SessionUsage;
   /** clamux hook events have been received for this session. */
   hooked?: boolean;
   /** The session can receive clamux messages right now (its mailbox hook is listening). */
@@ -235,6 +237,18 @@ export interface SessionInfo {
   plugin?: SessionPlugin;
   /** Set by the hub: the machine is offline, so this is the last known state. */
   machineOffline?: boolean;
+}
+
+export interface UsageWindow {
+  /** USD at API list prices: a weight, not a bill */
+  cost: number;
+  tokens: number;
+}
+
+/** Usage over the last 5 hours and the last 7 days (rolling). */
+export interface SessionUsage {
+  h5: UsageWindow;
+  d7: UsageWindow;
 }
 
 /**
@@ -378,6 +392,13 @@ export interface HubSettings {
   repoPrefs: Record<string, RepoPrefs>;
   /** Repo ids in the order the user arranged them on the map (others follow). */
   repoOrder?: string[];
+  /**
+   * Other orders the user arranged on the map: "wt:<machine>|<repo>" -> worktree ids,
+   * "s:<worktree id>" -> session keys (what is not listed follows).
+   */
+  order?: Record<string, string[]>;
+  /** Worktrees archived from the map (they still show while one of their sessions runs). */
+  archivedWorktrees?: string[];
 }
 
 export const DEFAULT_SETTINGS: HubSettings = {

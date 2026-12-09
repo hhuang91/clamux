@@ -207,3 +207,15 @@ describe('clamux messages and artifacts', () => {
     expect(convo).toEqual([{ kind: 'artifact', files: ['C:\\out\\chart.png'], text: 'Results', at: Date.parse(at(1)) }]);
   });
 });
+
+describe('conversation text length', () => {
+  it('keeps long replies whole, and says so when one is too long to show', () => {
+    const reply = (text: string) => toConversation([{ type: 'assistant', timestamp: '2026-12-08T10:00:00Z', message: { content: [{ type: 'text', text }] } }])[0]!.text;
+    const long = `${'word '.repeat(2000)}and the last sentence.`;
+    expect(reply(long)).toBe(long.trim());
+    const huge = 'x'.repeat(120_000);
+    const shown = reply(huge);
+    expect(shown.startsWith('x'.repeat(100_000))).toBe(true);
+    expect(shown).toMatch(/first 100,000 of 120,000 characters/);
+  });
+});

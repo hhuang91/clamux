@@ -208,10 +208,25 @@ pre,
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--c-waiting) 22%, transparent);
   animation: pulse 1.25s ease-in-out infinite;
 }
-.dot[data-tone='ended'],
+/* idle with a cold cache: a hollow ring. Ended: the ring struck through */
 .dot[data-tone='cold'] {
   background: transparent;
   border: 2px solid var(--tone);
+}
+.dot[data-tone='ended'] {
+  background: transparent;
+  border: 1.5px solid var(--tone);
+}
+.dot[data-tone='ended']::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: -1.5px;
+  bottom: -1.5px;
+  width: 1.5px;
+  margin-left: -0.75px;
+  background: var(--tone);
+  transform: rotate(45deg);
 }
 @keyframes ping {
   0% {
@@ -583,22 +598,13 @@ kbd {
 .cache-ring .bar {
   transition: stroke-dashoffset 1s linear;
 }
-/* a session on a machine that is offline: a slashed circle, not just grey */
+/* a session (or machine) that is offline: a cross, not just grey */
 [data-tone='offline'] {
   --tone: var(--c-unknown);
 }
 .dot[data-tone='offline'] {
-  background: transparent;
-  border: 1.5px solid var(--tone);
-}
-.dot[data-tone='offline']::before {
-  content: '';
-  position: absolute;
-  left: 50%;
-  top: -1.5px;
-  bottom: -1.5px;
-  width: 1.5px;
-  margin-left: -0.75px;
-  background: var(--tone);
-  transform: rotate(45deg);
+  border-radius: 0;
+  background:
+    linear-gradient(45deg, transparent calc(50% - 0.9px), var(--tone) calc(50% - 0.9px), var(--tone) calc(50% + 0.9px), transparent calc(50% + 0.9px)),
+    linear-gradient(-45deg, transparent calc(50% - 0.9px), var(--tone) calc(50% - 0.9px), var(--tone) calc(50% + 0.9px), transparent calc(50% + 0.9px));
 }

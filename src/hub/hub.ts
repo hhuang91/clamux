@@ -843,6 +843,20 @@ export class Hub extends EventEmitter {
                 : undefined
               : cur.repoOrder,
         };
+        const ids = (v: unknown, max: number) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 300))].slice(0, max) : []);
+        next.archivedWorktrees = 'archivedWorktrees' in patch ? ids(patch.archivedWorktrees, 1000) : cur.archivedWorktrees;
+        // orders merge per list; an empty list removes it
+        next.order = { ...cur.order };
+        if (patch.order && typeof patch.order === 'object') {
+          for (const [k, v] of Object.entries(patch.order)) {
+            if (k.length > 300) continue;
+            const list = ids(v, 200);
+            if (list.length) next.order[k] = list;
+            else delete next.order[k];
+          }
+          const keys = Object.keys(next.order);
+          for (const k of keys.slice(0, Math.max(0, keys.length - 500))) delete next.order[k];
+        }
         if (patch.repoPrefs && typeof patch.repoPrefs === 'object') {
           for (const [repoId, prefs] of Object.entries(patch.repoPrefs)) {
             if (!prefs || typeof prefs !== 'object') continue;
