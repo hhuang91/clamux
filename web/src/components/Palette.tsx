@@ -74,7 +74,7 @@ export function Palette() {
         },
         alt: () => {
           close();
-          if (s.presence === 'live') void api.terminal(s.key);
+          if (s.presence === 'live') void (s.bgId ? api.show(s.key) : api.terminal(s.key));
           else void api.resume(s.key);
         },
       });

@@ -6,6 +6,7 @@ import type { SessionView, WorktreeInfo } from '@shared/types';
 import { DEFAULT_BRANCH_TEMPLATE, expandTemplate, slugify } from '@shared/issues';
 import { baseName, dirName, joinPath, pathSep } from '@shared/paths';
 import { api, type StartParams } from '../api';
+import { launchPrefs, saveLaunchPrefs } from '../lib/launchPrefs';
 import { askNotificationPermission } from '../lib/notify';
 import { ago, copyText, hueColor } from '../lib/format';
 import { repoFullName, statusOf, titleOf, worktreeLabel } from '../lib/model';
@@ -27,13 +28,6 @@ function inferPathTemplate(wts: WorktreeInfo[], mainPath: string | undefined): s
   return joinPath(dirName(mainPath), `${baseName(mainPath)}-worktrees`, '{name}');
 }
 
-function lastLaunch(): { model?: string; effort?: string; remoteControl?: boolean } {
-  try {
-    return JSON.parse(localStorage.getItem('clamux.launch') ?? '{}') as { model?: string; effort?: string; remoteControl?: boolean };
-  } catch {
-    return {};
-  }
-}
 
 export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
   const st = useStore(useShallow((s) => ({ machines: s.machines, repos: s.repos, worktrees: s.worktrees, sessions: s.sessions, issues: s.issues, settings: s.settings, hub: s.hub })));
@@ -73,9 +67,10 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
   // model, effort and Remote Control start from what was picked last time
-  const [model, setModel] = useState(() => lastLaunch().model ?? '');
-  const [effort, setEffort] = useState(() => lastLaunch().effort ?? '');
-  const [remote, setRemote] = useState(() => !!lastLaunch().remoteControl);
+  const [model, setModel] = useState(() => launchPrefs().model ?? '');
+  const [effort, setEffort] = useState(() => launchPrefs().effort ?? '');
+  const [remote, setRemote] = useState(() => !!launchPrefs().remoteControl);
+  const [background, setBackground] = useState(() => launchPrefs().background);
   const [prompt, setPrompt] = useState('');
   const [base, setBase] = useState('');
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -159,9 +154,9 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
 
   const submit = async () => {
     if (!machineId) return;
-    const p: StartParams = { machineId, name: name.trim() || undefined, prompt: prompt.trim() || undefined, issue: issueNum && repoId ? { repoId, number: issueNum } : undefined, model: model.trim() || undefined, effort: effort || undefined, remoteControl: remote || undefined };
+    const p: StartParams = { machineId, name: name.trim() || undefined, prompt: prompt.trim() || undefined, issue: issueNum && repoId ? { repoId, number: issueNum } : undefined, model: model.trim() || undefined, effort: effort || undefined, remoteControl: remote || undefined, background };
     if (p.model && !MODEL_RE.test(p.model)) return toast({ level: 'error', title: 'That does not look like a model name', body: 'Use an alias such as opus or sonnet, or a full model name.' });
-    localStorage.setItem('clamux.launch', JSON.stringify({ model: p.model, effort: p.effort, remoteControl: p.remoteControl }));
+    saveLaunchPrefs({ model: p.model, effort: p.effort, remoteControl: p.remoteControl, background });
     if (mode === 'existing') {
       if (!wt) return toast({ level: 'error', title: 'Pick a worktree' });
       p.cwd = cwdPreview;
@@ -201,7 +196,7 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
       footer={
         <>
           <span className="hint ellipsis" title={cwdPreview} style={{ flex: 1 }}>
-            {cwdPreview ? `Opens a terminal in ${cwdPreview}` : ''}
+            {cwdPreview ? `${background ? 'Starts in the background in' : 'Opens a terminal in'} ${cwdPreview}` : ''}
           </span>
           <button className="btn" onClick={ui.close}>
             Cancel
@@ -385,7 +380,7 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
       <Field label="Session name (optional)" hint="Shown everywhere, including to other sessions (claude --name).">
         <input className="input" value={name} onChange={(e) => (touch('name'), setName(e.target.value))} placeholder="e.g. #42 login fix" />
       </Field>
-      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} remote={remote} onRemote={setRemote} />
+      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} remote={remote} onRemote={setRemote} background={background} onBackground={setBackground} />
       <Field label="First prompt (optional)">
         <textarea className="textarea" value={prompt} onChange={(e) => (touch('prompt'), setPrompt(e.target.value))} placeholder="What should Claude do? Leave empty to just open the session." />
       </Field>
@@ -684,8 +679,18 @@ export function SettingsDialog() {
 const MODEL_RE = /^[A-Za-z0-9][\w.-]{0,63}(\[\w{1,8}\])?$/;
 
 /** Model and effort for claude --model / --effort (empty: Claude Code's defaults), and Remote Control. */
-function LaunchOptions(p: { model: string; effort: string; onModel: (v: string) => void; onEffort: (v: string) => void; lastModel?: string; remote: boolean; onRemote: (v: boolean) => void }) {
-  const { model, effort, onModel, onEffort, lastModel, remote, onRemote } = p;
+function LaunchOptions(p: {
+  model: string;
+  effort: string;
+  onModel: (v: string) => void;
+  onEffort: (v: string) => void;
+  lastModel?: string;
+  remote: boolean;
+  onRemote: (v: boolean) => void;
+  background: boolean;
+  onBackground: (v: boolean) => void;
+}) {
+  const { model, effort, onModel, onEffort, lastModel, remote, onRemote, background, onBackground } = p;
   return (
     <>
       <div className="field-row">
@@ -708,6 +713,9 @@ function LaunchOptions(p: { model: string; effort: string; onModel: (v: string) 
           </select>
         </Field>
       </div>
+      <label className="row" title="claude --bg: no terminal window. Show opens it in one when you want it (Ctrl+Z leaves it running); Close stops it. A folder Claude Code has not been told to trust opens a terminal once to ask.">
+        <Toggle on={background} onChange={onBackground} /> Run in the background: no terminal; Show opens one when you want it
+      </label>
       <label className="row" title="claude --remote-control. Needs a claude.ai plan (Pro, Max, Ultra, Team or Enterprise). What you type there counts like typing in its terminal.">
         <Toggle on={remote} onChange={onRemote} /> Remote Control: also continue it from claude.ai or the Claude app
       </label>
@@ -721,14 +729,15 @@ function ResumeDialog({ sessionKey }: { sessionKey: string }) {
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
   // on when it had Remote Control (resuming reconnects it anyway), else as last time
-  const [remote, setRemote] = useState(() => !!s?.remote?.url || !!lastLaunch().remoteControl);
+  const [remote, setRemote] = useState(() => !!s?.remote?.url || !!launchPrefs().remoteControl);
+  const [background, setBackground] = useState(() => launchPrefs().background);
   const [busy, setBusy] = useState(false);
   if (!s) return null;
   const submit = async () => {
     const m = model.trim();
     if (m && !MODEL_RE.test(m)) return toast({ level: 'error', title: 'That does not look like a model name', body: 'Use an alias such as opus or sonnet, or a full model name.' });
     setBusy(true);
-    const r = await api.resume(s.key, { model: m || undefined, effort: effort || undefined, remoteControl: remote || undefined });
+    const r = await api.resume(s.key, { model: m || undefined, effort: effort || undefined, remoteControl: remote || undefined, background });
     setBusy(false);
     if (r) ui.close();
   };
@@ -740,7 +749,7 @@ function ResumeDialog({ sessionKey }: { sessionKey: string }) {
       footer={
         <>
           <span className="hint ellipsis" title={s.cwd} style={{ flex: 1 }}>
-            Opens a terminal in {s.cwd}
+            {background ? 'Continues in the background in' : 'Opens a terminal in'} {s.cwd}
           </span>
           <button className="btn" onClick={ui.close}>
             Cancel
@@ -754,7 +763,7 @@ function ResumeDialog({ sessionKey }: { sessionKey: string }) {
       <p className="hint" style={{ marginTop: 0 }}>
         <b>{titleOf(s)}</b> on {machine?.label ?? 'its machine'}: the conversation continues in a new terminal (claude --resume) with the model and effort you pick here.
       </p>
-      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} lastModel={s.model} remote={remote} onRemote={setRemote} />
+      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} lastModel={s.model} remote={remote} onRemote={setRemote} background={background} onBackground={setBackground} />
     </Modal>
   );
 }

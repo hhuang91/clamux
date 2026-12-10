@@ -1,6 +1,7 @@
 /** Actions: everything the UI asks the hub to do. Errors surface as toasts. */
 import type { BranchList, ConversationPage } from '@shared/protocol';
 import type { ClamuxMessage, HubSettings, IssueKey, SessionLink, SessionMeta } from '@shared/types';
+import { launchPrefs } from './lib/launchPrefs';
 import { notifyEvent } from './lib/notify';
 import { applyHubMessage, toast, useStore } from './store';
 import { HubSocket } from './ws';
@@ -34,6 +35,8 @@ export interface StartParams {
   effort?: string;
   /** claude --remote-control: also reachable from claude.ai and the Claude app */
   remoteControl?: boolean;
+  /** claude --bg: a background session, without a terminal */
+  background?: boolean;
   /** existing worktree: switch it to another branch (or a new one) before starting */
   worktreeId?: string;
   checkout?: { branch: string; create: boolean; base?: string };
@@ -43,10 +46,26 @@ export interface StartParams {
   issue?: IssueKey;
 }
 
+/** What a start or resume did: in the background, in a terminal, or a terminal to trust the folder first. */
+function started(background: boolean, trust: boolean | undefined, verb: string): void {
+  if (trust) toast({ level: 'info', title: 'Trust this folder first', body: 'Claude Code asks once per folder, in the terminal that just opened; then the session goes on in the background.' }, 9000);
+  else toast({ level: 'success', title: background ? `${verb} in the background` : `${verb} in a new terminal`, body: background ? 'Show opens it in a terminal.' : undefined }, 3200);
+}
+
 export const api = {
   ack: (key: string) => socket.call('session.ack', { key }).catch(() => undefined),
   terminal: (key: string) => act('session.terminal', { key }, 'Opened a terminal in the session folder'),
-  resume: (key: string, opts: { force?: boolean; model?: string; effort?: string; remoteControl?: boolean } = {}) => act<{ cwd: string }>('session.resume', { key, ...opts }, 'Resuming in a new terminal'),
+  /** in the background unless asked otherwise (or turned off in the dialogs) */
+  resume: async (key: string, opts: { force?: boolean; model?: string; effort?: string; remoteControl?: boolean; background?: boolean } = {}) => {
+    const background = opts.background ?? launchPrefs().background;
+    const r = await act<{ cwd: string; trust?: boolean }>('session.resume', { key, ...opts, background });
+    if (r) started(background, r.trust, 'Resumed');
+    return r;
+  },
+  /** a background session, in a terminal (leave it with Ctrl+Z; it keeps running) */
+  show: (key: string) => act('session.show', { key }, 'Opening it in a terminal'),
+  /** stop a background session; its conversation is kept */
+  close: (key: string) => act('session.close', { key }, 'Closed, its conversation kept'),
   forget: (key: string) => act('session.forget', { key }),
   meta: (key: string, patch: Partial<SessionMeta>) => act('session.meta', { key, patch }),
   conversation: (key: string, opts: { limit?: number; before?: number } = {}) => socket.call<ConversationPage>('session.conversation', { key, limit: opts.limit ?? 80, ...(opts.before !== undefined ? { before: opts.before } : {}) }),
@@ -56,7 +75,11 @@ export const api = {
   branches: (worktreeId: string) => socket.call<BranchList>('worktree.branches', { worktreeId }),
   folder: (machineId: string, path: string) => act('folder.open', { machineId, path }),
   editor: (machineId: string, path: string) => act('editor.open', { machineId, path }, 'Opening the editor'),
-  start: (p: StartParams) => act<{ key: string; cwd: string }>('session.start', p, 'Starting a new Claude session'),
+  start: async (p: StartParams) => {
+    const r = await act<{ key?: string; cwd: string; trust?: boolean }>('session.start', p);
+    if (r) started(!!p.background, r.trust, 'Started');
+    return r;
+  },
   refreshGit: (machineId?: string, worktreeId?: string) => act('git.refresh', { machineId, worktreeId }),
   refreshGitHub: (repoId?: string) => act('github.refresh', { repoId }, repoId ? undefined : 'GitHub refreshed'),
   lookupIssue: (repoId: string, number: number) => socket.call('issue.lookup', { repoId, number }),

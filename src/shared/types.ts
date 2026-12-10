@@ -230,6 +230,11 @@ export interface SessionInfo {
   version?: string;
   entrypoint?: string;
   kind?: string;
+  /**
+   * A Claude Code background session (claude --bg): its short id, which claude attach / stop /
+   * respawn take. Kept after it stops, so it can be shown (restarted) again.
+   */
+  bgId?: string;
   promptCount?: number;
   toolCount?: number;
   /** Counts come from part of a very large transcript, so they are lower bounds. */

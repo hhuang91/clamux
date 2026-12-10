@@ -1030,3 +1030,46 @@ button.chip.outline {
 .msg.plan-link:hover {
   border-color: var(--accent);
 }
+
+/* a message held back before sending: it asks for something a session will not do on a note */
+.hold-note {
+  display: grid;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 10px 12px;
+  border-radius: var(--r-s);
+  border: 1px solid color-mix(in srgb, var(--c-cache) 40%, transparent);
+  background: color-mix(in srgb, var(--c-cache) 9%, var(--surface));
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.hold-note > div:first-child > svg,
+.act-note > svg {
+  flex: none;
+  color: var(--c-cache);
+  vertical-align: -2px;
+}
+.hold-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+/* under a reply that asks you to approve a commit, a push…: answer where you type */
+.act-note {
+  align-self: center;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: 85%;
+  padding: 7px 10px 7px 12px;
+  border-radius: var(--r-s);
+  border: 1px solid color-mix(in srgb, var(--c-cache) 40%, transparent);
+  background: color-mix(in srgb, var(--c-cache) 9%, var(--surface));
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text-2);
+}
+.act-note > span {
+  flex: 1 1 240px;
+}

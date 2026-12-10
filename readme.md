@@ -11,7 +11,32 @@
   <img src="docs/images/map.png" alt="The clamux map: machines, repos, worktrees and sessions with live status, linked issues and PRs, and dashed links between sessions and across machines">
 </picture>
 
-You keep using `claude` in your terminals exactly as before. clamux watches them and shows:
+> [!NOTE]
+> **clamux changes how you run Claude Code.** Normally each session lives in a terminal, in
+> Claude Code's terminal UI. Sessions you start or resume from clamux run in the background
+> instead (Claude Code's own `claude --bg`), with no terminal window: you follow them, message
+> them and see what they ask in the dashboard. When one needs the terminal UI, to answer a
+> permission prompt for example, **Show** opens it in a terminal, and Ctrl+Z leaves it running
+> and closes the terminal again. **Close** stops it and keeps its conversation. Sessions you start
+> yourself in a terminal are not changed, and the New session dialog turns background starts off.
+
+> [!IMPORTANT]
+> **Let background sessions work in the folder you give them.** By default, Claude Code makes a
+> background session that edits files in a repo's checkout first move into a new worktree it
+> creates for itself. clamux is built around you choosing which session works in which folder,
+> and with that rule every background session would add a worktree of its own to the map. To turn
+> it off, add this to `~/.claude/settings.json` (clamux never changes it for you):
+>
+> ```json
+> "worktree": { "bgIsolation": "none" }
+> ```
+>
+> The cost: background sessions then edit the folder they run in, as a session in a terminal does,
+> so two sessions in the same folder can overwrite each other's changes. Give parallel work its
+> own worktree (Start on an issue does that).
+
+Sessions you run in your own terminals work exactly as before. clamux watches them along with
+its own and shows:
 
 - **A map** of every machine → repo → worktree → session, with live status (working, needs you,
   done, idle, interrupted), what each session is doing right now (current tool, plan progress,
@@ -60,6 +85,14 @@ You keep using `claude` in your terminals exactly as before. clamux watches them
   which sessions used the most over the last 5 hours and 7 days, ranked by what their tokens
   (subagents included) would cost at API list prices, so heavier models, output and cache writes
   weigh more. Each session's details show its share too. A guide to what to pause, not a bill.
+- **Background sessions** (how clamux starts and resumes sessions unless you turn it off in the
+  New session dialog): they run under Claude Code's background service (`claude --bg`), with no
+  terminal window. **Show** opens one in a terminal (`claude attach`; Ctrl+Z leaves it running
+  and closes the terminal), **Close** stops it (`claude stop`), keeping its conversation. A
+  permission prompt, or a question before it starts (a new MCP server in the project), shows as
+  needs you: Show it, answer, leave. Claude Code stops idle background sessions after about an
+  hour; a message from clamux starts it again. A folder Claude Code has not been told to trust
+  opens a terminal once, where Claude Code asks. Sessions you start yourself stay as they are.
 - **Getting around**: issue badges open the issue on GitHub, Back (top bar, Alt+←) returns to
   where you were, repos, worktrees and sessions can be arranged by dragging their grip, and
   worktrees and sessions can be archived to declutter the map (each machine's Archived button

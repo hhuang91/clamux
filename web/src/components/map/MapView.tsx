@@ -2,6 +2,7 @@ import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type DragE
 import { useShallow } from 'zustand/react/shallow';
 import {
   AlertTriangle,
+  AppWindow,
   Bot,
   ChevronDown,
   ChevronRight,
@@ -269,17 +270,22 @@ const SessionCard = memo(function SessionCard({ s, grip }: { s: SessionView; gri
         </div>
       )}
       <div className="hover-acts">
+        <Act title="Chat with this session" onClick={() => ui.openChat(s.key)}>
+          <Send size={14} />
+        </Act>
+        {s.bgId && (
+          <Act title="Show: open it in a terminal (Ctrl+Z leaves it running)" onClick={() => void api.show(s.key)}>
+            <AppWindow size={14} />
+          </Act>
+        )}
         <Act title="Open a terminal in this session's folder" onClick={() => void api.terminal(s.key)}>
           <SquareTerminal size={14} />
         </Act>
         {s.presence !== 'live' && (
-          <Act title="Resume this conversation in a new terminal" onClick={() => void api.resume(s.key)}>
+          <Act title="Resume this conversation (in the background unless turned off in Resume with…)" onClick={() => void api.resume(s.key)}>
             <RotateCcw size={14} />
           </Act>
         )}
-        <Act title="Chat with this session" onClick={() => ui.openChat(s.key)}>
-          <Send size={14} />
-        </Act>
         <Act title="Connect with another session" onClick={() => ui.open({ kind: 'connect', from: s.key })}>
           <Link2 size={14} />
         </Act>
@@ -327,7 +333,7 @@ function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
             <StatusDot tone="ended" />
             <span className="ellipsis">{titleOf(s)}</span>
             <span className="muted">{ago(s.lastActivityAt, now)}</span>
-            <button className="icon-btn small" title="Resume in a new terminal" onClick={stop(() => void api.resume(s.key))}>
+            <button className="icon-btn small" title="Resume" onClick={stop(() => void api.resume(s.key))}>
               <RotateCcw size={13} />
             </button>
             {s.meta.hidden ? (

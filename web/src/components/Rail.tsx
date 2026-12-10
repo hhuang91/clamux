@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { Check, ChevronDown, ChevronRight, CircleCheck, MonitorUp, Plus, RotateCcw, SquareTerminal } from 'lucide-react';
+import { AppWindow, Check, ChevronDown, ChevronRight, CircleCheck, MonitorUp, Plus, RotateCcw, SquareTerminal } from 'lucide-react';
 import type { SessionView } from '@shared/types';
 import { baseName } from '@shared/paths';
 import { api } from '../api';
@@ -84,9 +84,15 @@ function RailItem({ s, a }: { s: SessionView; a: Attention }) {
           </>
         ) : (
           <>
-            <button className="btn small" onClick={() => void api.terminal(s.key)} title="Open a terminal in the session's folder">
-              <SquareTerminal size={12} /> Terminal
-            </button>
+            {s.bgId ? (
+              <button className="btn small" onClick={() => void api.show(s.key)} title="Open it in a terminal (to answer it, say); Ctrl+Z leaves it running">
+                <AppWindow size={12} /> Show
+              </button>
+            ) : (
+              <button className="btn small" onClick={() => void api.terminal(s.key)} title="Open a terminal in the session's folder">
+                <SquareTerminal size={12} /> Terminal
+              </button>
+            )}
             {a !== 'needs-you' && (
               <button className="btn small ghost" onClick={() => void api.ack(s.key)} title="Mark as seen">
                 <Check size={12} /> Seen

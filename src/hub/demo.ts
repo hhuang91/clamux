@@ -9,6 +9,8 @@ import type { Issue, MachineInfo, PullRequest, RepoInfo, SessionInfo, WorktreeIn
 import type { AgentConn, Hub } from './hub.js';
 
 const MIN = 60_000;
+const RELEASE_REPLY =
+  'Drafted the release notes in docs/releases/2.14.md and published a preview page for review. Highlights: faster checkout, the new cart summary, and Apple Pay behind a flag.\n\nCommit the notes and push them to the release/2.14 branch?';
 const H = 60 * MIN;
 const D = 24 * H;
 
@@ -179,6 +181,9 @@ function build(): Demo {
       activity: 'working',
       subpath: 'services/api',
       aiTitle: 'Fix checkout latency spike',
+      // a background session (claude --bg): Show / Close instead of a terminal of its own
+      bgId: ids.api.slice(0, 8),
+      kind: 'bg',
       firstPrompt: "Checkout p95 jumped to 2.4s after Friday's deploy (#482).",
       lastPrompt: 'Great. Please also add a regression test for the N+1 and open a PR.',
       peerName: 'api-3f',
@@ -225,7 +230,7 @@ function build(): Demo {
     session(studio.id, sMain, 'C:\\dev\\storefront', {
       id: ids.release,
       aiTitle: 'Release notes for v2.14',
-      lastAssistantText: 'Drafted the release notes in docs/releases/2.14.md and published a preview page for review. Highlights: faster checkout, the new cart summary, and Apple Pay behind a flag.',
+      lastAssistantText: RELEASE_REPLY,
       turnEndedAt: now - 4 * MIN,
       lastAssistantAt: now - 4 * MIN,
       lastActivityAt: now - 4 * MIN,
@@ -392,7 +397,15 @@ function build(): Demo {
   const evalKey = `${lab.id}|${ids.eval}`;
   const webKey = `${studio.id}|${ids.web}`;
   const cartKey = `${lab.id}|${ids.cartApi}`;
+  const releaseKey = `${studio.id}|${ids.release}`;
   const conversations: Record<string, ConversationItem[]> = {
+    // ends asking to commit and push: the chat suggests answering where you type
+    [releaseKey]: [
+      { kind: 'user', text: 'Draft the release notes for v2.14 from the merged PRs, and publish a preview page for the team.', at: now - 3 * H },
+      { kind: 'tool', toolName: 'Bash', text: 'List the PRs merged since v2.13', at: now - 3 * H + MIN },
+      { kind: 'tool', toolName: 'Write', text: 'docs/releases/2.14.md', at: now - 3 * H + 6 * MIN },
+      { kind: 'assistant', text: RELEASE_REPLY, at: now - 4 * MIN },
+    ],
     [apiKey]: [
       ...earlierWork(now - 27 * H),
       { kind: 'system', text: 'Conversation compacted (automatically): 948k → 61k tokens', at: now - 2 * H - 5 * MIN },

@@ -768,9 +768,20 @@ export class Hub extends EventEmitter {
       case 'session.resume': {
         const s = this.session(p.key);
         const v = this.views.get(s.key);
-        const r = await this.agentFor(s.machineId).call('session.resume', { sessionId: s.sessionId, title: v?.meta.label ?? s.agentName ?? s.aiTitle, force: !!p.force, model: p.model, effort: p.effort, remoteControl: p.remoteControl === true });
+        const r = await this.agentFor(s.machineId).call('session.resume', { sessionId: s.sessionId, title: v?.meta.label ?? s.agentName ?? s.aiTitle, force: !!p.force, model: p.model, effort: p.effort, remoteControl: p.remoteControl === true, background: p.background === true });
         this.setMeta(s.key, { ackAt: Date.now(), dismissedAt: undefined });
         return r;
+      }
+      case 'session.show': {
+        // a background session, in a terminal (claude attach)
+        const s = this.session(p.key);
+        const v = this.views.get(s.key);
+        return this.agentFor(s.machineId).call('session.show', { sessionId: s.sessionId, title: v?.meta.label ?? s.agentName ?? s.aiTitle });
+      }
+      case 'session.close': {
+        // a background session (claude stop): its conversation stays
+        const s = this.session(p.key);
+        return this.agentFor(s.machineId).call('session.close', { sessionId: s.sessionId });
       }
       case 'session.forget': {
         const s = this.session(p.key);
@@ -952,8 +963,17 @@ export class Hub extends EventEmitter {
     for (const [k, v] of Object.entries(pending)) if (Date.now() - v.createdAt > 86_400_000) delete pending[k]; // starts that never showed up
     pending[key] = { meta, createdAt: Date.now() };
     this.store.save();
-    await agent.call('session.start', { cwd, sessionId, name: p.name, prompt: p.prompt, title: p.label ?? p.name, model: p.model, effort: p.effort, remoteControl: p.remoteControl === true });
-    return { ok: true, key, cwd };
+    const background = p.background === true;
+    const r = (await agent.call('session.start', { cwd, sessionId, name: p.name, prompt: p.prompt, title: p.label ?? p.name, model: p.model, effort: p.effort, remoteControl: p.remoteControl === true, background })) as { key?: unknown; trust?: unknown } | undefined;
+    // a background session gets its id from Claude Code: what clamux keeps for it moves there
+    // (an older agent starts it in a terminal under the id given, so nothing moves)
+    const realKey = typeof r?.key === 'string' ? r.key : undefined;
+    if (background && realKey !== key) {
+      if (realKey) pending[realKey] = pending[key]!;
+      delete pending[key];
+      this.store.save();
+    }
+    return { ok: true, key: background ? realKey : key, cwd, trust: r?.trust === true || undefined };
   }
 
   private async connectSessions(aKey: string, bKey: string, note?: string): Promise<SessionLink> {

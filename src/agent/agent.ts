@@ -17,12 +17,13 @@ import { JsonStore } from '../util/jsonFile.js';
 import { logger } from '../util/log.js';
 import { git, normPath, pathKey, RepoScanner, type DirMemory } from './git.js';
 import { HookIngest, type HookEnvelope } from './hooks.js';
-import { assertUuid, Launcher, logLaunch, sanitizeEffort, sanitizeModel, sanitizeName, writePromptFile } from './launcher.js';
+import { assertUuid, Launcher, logLaunch, sanitizeEffort, sanitizeModel, sanitizeName, writePromptFile, type ClaudeCommand } from './launcher.js';
 import { Mailbox } from './mailbox.js';
 import { previewFile } from './artifacts.js';
 import { installStatusLine, LIMITS_FILE, readPlanLimits, statusLineSetup } from './planLimits.js';
 import { bundledPluginVersion, readPluginInstall, type PluginInstall } from './pluginState.js';
-import { SessionRegistry } from './registry.js';
+import { isBgId, lastLine, notTrusted, parseBackgrounded, startupQuestion } from './background.js';
+import { SessionRegistry, type RegistryEntry } from './registry.js';
 import { TranscriptIndex } from './transcripts.js';
 import { UsageIndex } from './usage.js';
 
@@ -38,6 +39,8 @@ interface AgentMemory {
   dirs: Record<string, DirMemory>;
   /** Sessions the clamux plugin has been heard from (hook events, mailbox polls), with its version. */
   plugin: Record<string, { v?: string; at: number }>;
+  /** Background sessions (claude --bg) and their short ids, kept after they stop. */
+  bg: Record<string, { id: string; at: number }>;
 }
 
 export interface HubLink {
@@ -96,6 +99,11 @@ export class Agent extends EventEmitter {
   /** plan-limits.json, which clamux's status line writes, and when it last changed */
   private limitsFile = '';
   private limitsMtime = 0;
+  /**
+   * Background sessions clamux started that Claude Code has not registered yet: a question at
+   * startup (a new MCP server, say) holds them there, before any hook runs.
+   */
+  private readonly pendingBg = new Map<string, { bgId: string; cwd: string; name?: string; startedAt: number; question?: string; checkedAt?: number; checking?: boolean }>();
   private started = false;
   private pluginInstall: PluginInstall = { installed: false, enabled: false };
 
@@ -123,13 +131,14 @@ export class Agent extends EventEmitter {
         editor: this.launcher.hasEditor,
       },
     };
-    this.memory = new JsonStore<AgentMemory>(path.join(home, 'agent-memory.json'), { live: {}, ended: {}, forgotten: {}, dirs: {}, plugin: {} }, 1500);
+    this.memory = new JsonStore<AgentMemory>(path.join(home, 'agent-memory.json'), { live: {}, ended: {}, forgotten: {}, dirs: {}, plugin: {}, bg: {} }, 1500);
     const mem = this.memory.data;
     mem.live ??= {};
     mem.ended ??= {};
     mem.forgotten ??= {};
     mem.dirs ??= {};
     mem.plugin ??= {};
+    mem.bg ??= {};
     for (const [k, v] of Object.entries(mem.dirs)) this.dirMemory.set(k, v);
     this.registry = new SessionRegistry(path.join(claudeDir, 'sessions'));
     this.transcripts = new TranscriptIndex(path.join(claudeDir, 'projects'), path.join(home, 'transcript-cache.json'));
@@ -174,6 +183,9 @@ export class Agent extends EventEmitter {
     this.timers.push(setInterval(() => this.markAll(), 10_000));
     this.timers.push(setInterval(() => this.checkPlugin(), 30_000));
     this.timers.push(setInterval(() => this.checkLimits(), 10_000));
+    this.timers.push(setInterval(() => this.checkPendingBg(), 4_000));
+    // background sessions are remembered for a while after they stop (to show or restart them)
+    for (const [k, v] of Object.entries(this.memory.data.bg)) if (Date.now() - v.at > 90 * 86_400_000) delete this.memory.data.bg[k];
     // usage reads whole transcripts the first time: in the background, then refresh the sessions
     void this.usage.start().then(() => this.markAll(), (err) => log.warn('usage scan failed', err));
     void this.repos.refreshStatusesNow();
@@ -222,7 +234,7 @@ export class Agent extends EventEmitter {
   }
 
   private allSessionIds(): Set<string> {
-    const ids = new Set<string>([...this.transcripts.sessionIds(), ...this.registry.sessionIds(), ...Object.keys(this.memory.data.live), ...this.sessions.keys()]);
+    const ids = new Set<string>([...this.transcripts.sessionIds(), ...this.registry.sessionIds(), ...Object.keys(this.memory.data.live), ...this.sessions.keys(), ...this.pendingBg.keys()]);
     return ids;
   }
 
@@ -292,12 +304,14 @@ export class Agent extends EventEmitter {
     const mem = this.memory.data.live[sessionId];
     const endedMem = this.memory.data.ended[sessionId];
     const forgotten = this.memory.data.forgotten[sessionId];
+    const pending = live ? undefined : this.pendingBg.get(sessionId);
     // Sessions that only ever saw slash commands (e.g. "/effort max", then /resume elsewhere) are noise.
     const hasContent = !!t && (!!t.firstPrompt || !!t.aiTitle || !!t.agentName);
-    if (!live && !stale && !mem && !hasContent) return undefined;
+    if (!live && !stale && !mem && !hasContent && !pending) return undefined;
 
     let presence: SessionPresence = 'ended';
     if (live) presence = 'live';
+    else if (pending) presence = 'live';
     // We watched it run and its registry file is gone (not left behind): a normal exit or /clear.
     else if (this.seenLive.has(sessionId) && !stale) presence = 'ended';
     // A registry file left by a dead process, or live in an earlier run and gone without an exit.
@@ -309,6 +323,7 @@ export class Agent extends EventEmitter {
       [h?.cwd, h?.lastEventAt ?? 0],
       [live?.cwd ?? stale?.cwd, live?.startedAt ?? stale?.startedAt ?? 0],
       [mem?.cwd, 1],
+      [pending?.cwd, pending?.startedAt ?? 0],
     ];
     let cwd = '';
     let best = -1;
@@ -326,7 +341,7 @@ export class Agent extends EventEmitter {
       if (activity === 'unknown' && h) {
         activity = (h.promptAt ?? 0) > (h.stoppedAt ?? 0) ? 'working' : 'idle';
       }
-    }
+    } else if (pending) activity = pending.question ? 'waiting' : 'working';
 
     const located = this.repos.locate(cwd) ?? (t?.originCwd && t.originCwd !== cwd ? this.repos.locate(t.originCwd) : undefined);
     const lastAssistant =
@@ -351,7 +366,7 @@ export class Agent extends EventEmitter {
       repoId: located?.repoId,
       worktreeId: located?.worktreeId,
       subpath: located?.subpath,
-      peerName: live?.name ?? stale?.name ?? mem?.name,
+      peerName: live?.name ?? stale?.name ?? mem?.name ?? pending?.name,
       peerNameSource: live?.nameSource,
       agentName: t?.agentName,
       aiTitle: t?.aiTitle ?? h?.title,
@@ -362,7 +377,7 @@ export class Agent extends EventEmitter {
       lastAssistantAt: lastAssistant.at,
       awaySummary: t?.awaySummary,
       awaySummaryAt: t?.awaySummaryAt,
-      startedAt: live?.startedAt ?? t?.firstAt ?? stale?.startedAt,
+      startedAt: live?.startedAt ?? t?.firstAt ?? stale?.startedAt ?? pending?.startedAt,
       // registry timestamps also move on heartbeats, so they only count when nothing better is known
       lastActivityAt: maxOf(t?.lastAt, h?.lastEventAt) ?? live?.statusUpdatedAt ?? live?.startedAt,
       statusSince: live?.statusUpdatedAt,
@@ -375,6 +390,7 @@ export class Agent extends EventEmitter {
       version: live?.version ?? t?.version,
       entrypoint: live?.entrypoint ?? t?.entrypoint,
       kind: live?.kind,
+      bgId: this.bgIdOf(sessionId, live),
       promptCount: t?.promptCount,
       toolCount: t?.toolCount,
       countsPartial: t?.partial || undefined,
@@ -387,7 +403,7 @@ export class Agent extends EventEmitter {
       artifacts: t?.artifacts?.length ? t.artifacts.slice(-20) : undefined,
       issueMentions: t?.issueMentions.length ? t.issueMentions.slice(0, 12) : undefined,
       remote: bridge || remoteUrl ? { bridgeSessionId: bridge, url: remoteUrl } : undefined,
-      pendingNotice: noticeFresh && presence === 'live' ? notice : undefined,
+      pendingNotice: pending?.question ? { kind: 'question', message: pending.question, at: pending.checkedAt ?? Date.now() } : noticeFresh && presence === 'live' ? notice : undefined,
       subagentsActive: this.transcripts.subagentsActive(sessionId) || undefined,
       background: live?.status === 'shell' || undefined,
       usage: this.usageOf(sessionId),
@@ -552,6 +568,120 @@ export class Agent extends EventEmitter {
     this.markDirty([sessionId]);
   }
 
+  /** A background session by id, with its short id; `notBg` is the error for any other session. */
+  private bgSession(raw: unknown, notBg: string): { id: string; s?: SessionInfo; bgId: string } {
+    const id = String(raw);
+    assertUuid(id);
+    const s = this.sessions.get(id);
+    const bgId = s?.bgId ?? this.memory.data.bg[id]?.id ?? this.pendingBg.get(id)?.bgId;
+    if (!isBgId(bgId)) throw new Error(notBg);
+    return { id, s, bgId };
+  }
+
+  /** A session's background id: from the registry while it runs (and remembered), else from memory. */
+  private bgIdOf(sessionId: string, live?: RegistryEntry): string | undefined {
+    if (live?.kind === 'bg') {
+      // the short id the CLI prints is the session id's first characters; the registry's jobId when it has one
+      const id = isBgId(live.jobId) ? live.jobId.toLowerCase() : sessionId.slice(0, 8);
+      if (this.memory.data.bg[sessionId]?.id !== id) {
+        this.memory.data.bg[sessionId] = { id, at: Date.now() };
+        this.memory.save();
+      }
+      return id;
+    }
+    return this.memory.data.bg[sessionId]?.id ?? this.pendingBg.get(sessionId)?.bgId;
+  }
+
+  /** Background sessions still starting: dropped once registered; meanwhile, read what they ask. */
+  private checkPendingBg(): void {
+    const now = Date.now();
+    for (const [id, p] of this.pendingBg) {
+      if (this.registry.liveBySession(id) || now - p.startedAt > 30 * 60_000) {
+        this.pendingBg.delete(id);
+        this.markAll();
+        continue;
+      }
+      if (p.checking || now - p.startedAt < 5_000 || (p.checkedAt && now - p.checkedAt < 8_000)) continue;
+      p.checking = true;
+      void this.launcher
+        .runClaude(existsSync(p.cwd) ? p.cwd : os.homedir(), { args: ['logs', p.bgId] }, 20_000)
+        .then(
+          (r) => {
+            // stopped or removed before it ever started: nothing to show any more
+            if (r.code !== 0) this.pendingBg.delete(id);
+            else {
+              p.question = startupQuestion(r.out);
+              p.checkedAt = Date.now();
+            }
+            this.markAll();
+          },
+          () => undefined,
+        )
+        .finally(() => (p.checking = false));
+    }
+  }
+
+  /** A new background session's full id: `claude agents --json` lists it from the start. */
+  private async bgSessionId(bgId: string, cwd: string): Promise<string | undefined> {
+    const r = await this.launcher.runClaude(cwd, { args: ['agents', '--json'] }, 30_000);
+    try {
+      const list = JSON.parse(r.stdout) as { id?: unknown; sessionId?: unknown }[];
+      const hit = Array.isArray(list) ? list.find((x) => x?.id === bgId && typeof x.sessionId === 'string') : undefined;
+      if (hit) return String(hit.sessionId);
+    } catch {
+      /* not JSON: try the registry */
+    }
+    for (const id of this.registry.sessionIds()) if (id.startsWith(bgId)) return id;
+    return undefined;
+  }
+
+  /**
+   * claude --bg (start or resume): a background session, or, in a folder Claude Code has not
+   * been told to trust, the same command in a terminal, where it asks once and then goes on.
+   */
+  private async startBackground(cwd: string, title: string, cmd: ClaudeCommand): Promise<{ sessionId?: string; bgId?: string; trust?: boolean }> {
+    const bg: ClaudeCommand = { ...cmd, background: true };
+    const r = await this.launcher.runClaude(cwd, bg, 120_000);
+    const bgId = parseBackgrounded(r.out);
+    if (!bgId) {
+      if (notTrusted(r.out)) {
+        logLaunch('background, trust first', await this.launcher.open(cwd, title, bg));
+        return { trust: true };
+      }
+      throw new Error(lastLine(r.out) ?? `claude --bg did not start (exit ${r.code})`);
+    }
+    // a resume continues the same session, unless it was running and Claude Code made a copy
+    const sessionId = cmd.resume && !/\bcopy\b/i.test(r.out) ? cmd.resume : await this.bgSessionId(bgId, cwd);
+    logLaunch('background', `claude --bg${cmd.resume ? ' --resume' : ''}: ${bgId}`);
+    if (sessionId) {
+      this.memory.data.bg[sessionId] = { id: bgId, at: Date.now() };
+      this.memory.save();
+      if (!this.registry.liveBySession(sessionId)) this.pendingBg.set(sessionId, { bgId, cwd, name: cmd.name, startedAt: Date.now() });
+      this.markAll();
+    }
+    return { sessionId, bgId };
+  }
+
+  /** Restart a stopped background session a message waits for: its mailbox hook then picks it up. */
+  private respawn(sessionId: string, bgId: string): void {
+    if (this.pendingBg.has(sessionId)) return;
+    const s = this.sessions.get(sessionId);
+    const cwd = [s?.cwd, s?.originCwd].find((d): d is string => !!d && existsSync(d)) ?? os.homedir();
+    this.pendingBg.set(sessionId, { bgId, cwd, name: s?.peerName, startedAt: Date.now() });
+    this.markAll();
+    void this.launcher.runClaude(cwd, { args: ['respawn', bgId] }, 120_000).then(
+      (r) => {
+        logLaunch('respawn', `claude respawn ${bgId}: ${r.code === 0 ? 'ok' : (lastLine(r.out) ?? r.code)}`);
+        if (r.code !== 0) this.pendingBg.delete(sessionId);
+        this.markAll();
+      },
+      () => {
+        this.pendingBg.delete(sessionId);
+        this.markAll();
+      },
+    );
+  }
+
   /**
    * Plan limits saved by clamux's status line, and whether Claude Code's settings run it (the user
    * may add it at any time): to the hub when they change. `first`: also the script's path.
@@ -617,21 +747,45 @@ export class Agent extends EventEmitter {
         const candidates = [typeof p.cwd === 'string' && p.cwd ? this.knownDir(p.cwd) : undefined, s?.cwd, s?.originCwd, wt?.path];
         const cwd = candidates.find((d) => !!d && existsSync(d)) ?? os.homedir();
         const title = String(p.title ?? s?.agentName ?? s?.aiTitle ?? baseName(cwd));
-        const cmd = await this.launcher.open(cwd, `↻ ${title}`, { resume: id, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort), remoteControl: p.remoteControl === true });
-        logLaunch('resume', cmd);
+        const resume: ClaudeCommand = { resume: id, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort), remoteControl: p.remoteControl === true };
         if (this.memory.data.forgotten[id]) delete this.memory.data.forgotten[id];
+        if (p.background === true) return { ok: true, cwd, ...(await this.startBackground(cwd, `↻ ${title}`, resume)) };
+        logLaunch('resume', await this.launcher.open(cwd, `↻ ${title}`, resume));
         return { ok: true, cwd };
       }
       case 'session.start': {
         const id = String(p.sessionId);
         assertUuid(id);
         const cwd = this.knownDir(p.cwd);
-        const prompt = typeof p.prompt === 'string' && p.prompt.trim() ? p.prompt : undefined;
+        const text = typeof p.prompt === 'string' && p.prompt.trim() ? p.prompt : undefined;
+        // a prompt that starts with "-" would be read as an option
+        const prompt = text && /^\s*-/.test(text) ? ` ${text}` : text;
         const promptFile = prompt ? writePromptFile(id, this.launcher.preparePrompt(prompt)) : undefined;
         const name = sanitizeName(typeof p.name === 'string' ? p.name : undefined);
-        const cmd = await this.launcher.open(cwd, String(p.title ?? name ?? baseName(cwd)), { sessionId: id, name, promptFile, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort), remoteControl: p.remoteControl === true });
-        logLaunch('new session', cmd);
+        const title = String(p.title ?? name ?? baseName(cwd));
+        const start: ClaudeCommand = { sessionId: id, name, promptFile, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort), remoteControl: p.remoteControl === true };
+        if (p.background === true) {
+          const r = await this.startBackground(cwd, title, start);
+          return { ok: true, ...r, key: r.sessionId ? `${this.machine.id}|${r.sessionId}` : undefined };
+        }
+        logLaunch('new session', await this.launcher.open(cwd, title, start));
         return { ok: true, sessionId: id, key: `${this.machine.id}|${id}` };
+      }
+      case 'session.show': {
+        const { id, s, bgId } = this.bgSession(p.sessionId, 'only background sessions open from clamux: this one runs in its own terminal');
+        const cwd = [s?.cwd, s?.originCwd].find((d): d is string => !!d && existsSync(d)) ?? os.homedir();
+        const title = String(p.title ?? s?.agentName ?? s?.aiTitle ?? baseName(cwd));
+        // leaving it (Ctrl+Z) closes the terminal; attaching restarts a stopped session
+        logLaunch('show', await this.launcher.open(cwd, title, { attach: bgId }, { keepOpen: false }));
+        return { ok: true, id };
+      }
+      case 'session.close': {
+        const { id, bgId } = this.bgSession(p.sessionId, 'this session runs in its own terminal: close it there');
+        const r = await this.launcher.runClaude(os.homedir(), { args: ['stop', bgId] }, 60_000);
+        if (r.code !== 0) throw new Error(lastLine(r.out) ?? 'claude stop did not work');
+        this.pendingBg.delete(id);
+        this.markAll();
+        return { ok: true };
       }
       case 'folder.open':
         await this.launcher.openFolder(this.knownDir(p.path));
@@ -680,6 +834,10 @@ export class Agent extends EventEmitter {
       case 'mailbox.deliver': {
         const id = String(p.sessionId);
         const state = this.mailbox.deliver(id, { messageId: String(p.messageId), text: String(p.text), at: Date.now() });
+        // a stopped background session (Claude Code stops idle ones after about an hour): restart
+        // it, and its mailbox hook picks the message up
+        const bgId = this.memory.data.bg[id]?.id;
+        if (state === 'queued' && isBgId(bgId) && !this.registry.liveBySession(id)) this.respawn(id, bgId);
         return { state };
       }
       default:

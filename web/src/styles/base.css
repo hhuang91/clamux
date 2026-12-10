@@ -424,6 +424,15 @@ pre,
   border-color: var(--c-interrupted);
   color: #fff;
 }
+/* stopping something (Close a background session) */
+.btn.red {
+  background: var(--c-waiting);
+  border-color: var(--c-waiting);
+  color: #fff;
+}
+.btn.red:hover:not(:disabled) {
+  filter: brightness(0.92);
+}
 
 .icon-btn {
   display: inline-grid;

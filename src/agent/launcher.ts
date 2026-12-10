@@ -10,7 +10,7 @@ import { existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import type { TerminalConfig } from '../util/config.js';
 import { clamuxHome } from '../util/config.js';
-import { launchDetached, which } from '../util/exec.js';
+import { launchDetached, run, which } from '../util/exec.js';
 import { logger } from '../util/log.js';
 
 const log = logger('launcher');
@@ -65,6 +65,12 @@ export interface ClaudeCommand {
   promptFile?: string;
   /** claude --remote-control: the session can also be used from claude.ai and the Claude app */
   remoteControl?: boolean;
+  /** claude --bg: a background session (Claude Code picks its id; no terminal) */
+  background?: boolean;
+  /** claude attach <id>: open a background session (everything else is ignored) */
+  attach?: string;
+  /** a plain subcommand such as ['stop', id] (everything else is ignored); each word is quoted */
+  args?: string[];
 }
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -79,12 +85,16 @@ export function sanitizeEffort(v: unknown): string | undefined {
 }
 
 function claudeArgsPs(c: ClaudeCommand, legacyPs: boolean): string {
+  if (c.attach) return `claude attach ${psQuote(c.attach)}`;
+  if (c.args) return ['claude', ...c.args.map(psQuote)].join(' ');
   const parts = ['claude'];
   // --remote-control takes an optional name, which must not swallow the prompt: it goes first,
-  // named after the session, and is otherwise followed by --resume / --session-id
+  // named after the session, and is otherwise followed by --bg / --resume / --session-id
   if (c.remoteControl) parts.push('--remote-control', ...(c.name ? [psQuote(c.name)] : []));
+  if (c.background) parts.push('--bg');
   if (c.resume) parts.push('--resume', psQuote(c.resume));
-  if (c.sessionId) parts.push('--session-id', psQuote(c.sessionId));
+  // --bg picks its own id (and warns about --session-id)
+  if (c.sessionId && !c.background) parts.push('--session-id', psQuote(c.sessionId));
   if (c.name) parts.push('--name', psQuote(c.name));
   if (c.model) parts.push('--model', psQuote(c.model));
   if (c.effort) parts.push('--effort', psQuote(c.effort));
@@ -96,10 +106,13 @@ function claudeArgsPs(c: ClaudeCommand, legacyPs: boolean): string {
 }
 
 function claudeArgsSh(c: ClaudeCommand): string {
+  if (c.attach) return `claude attach ${shQuote(c.attach)}`;
+  if (c.args) return ['claude', ...c.args.map(shQuote)].join(' ');
   const parts = ['claude'];
   if (c.remoteControl) parts.push('--remote-control', ...(c.name ? [shQuote(c.name)] : []));
+  if (c.background) parts.push('--bg');
   if (c.resume) parts.push('--resume', shQuote(c.resume));
-  if (c.sessionId) parts.push('--session-id', shQuote(c.sessionId));
+  if (c.sessionId && !c.background) parts.push('--session-id', shQuote(c.sessionId));
   if (c.name) parts.push('--name', shQuote(c.name));
   if (c.model) parts.push('--model', shQuote(c.model));
   if (c.effort) parts.push('--effort', shQuote(c.effort));
@@ -169,19 +182,41 @@ export class Launcher {
     return { exe: 'powershell.exe', legacy: true };
   }
 
-  /** Open a terminal at `cwd`, optionally running claude in it. */
-  async open(cwd: string, title: string, claude?: ClaudeCommand): Promise<string> {
+  /**
+   * Run claude without a terminal (background sessions: start, stop, respawn, logs, agents) and
+   * capture what it prints. Through PowerShell on Windows, so a claude.cmd shim works as well as
+   * claude.exe, with the same quoting as in terminals.
+   */
+  async runClaude(cwd: string, c: ClaudeCommand, timeoutMs = 60_000): Promise<{ code: number | null; out: string; stdout: string }> {
+    assertDir(cwd);
+    const env = cleanEnv();
+    if (process.platform === 'win32') {
+      const shell = this.winShell();
+      const script = `${claudeArgsPs(c, shell.legacy)}; exit $LASTEXITCODE`;
+      const r = await run(shell.exe, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { cwd, env, timeoutMs });
+      return { code: r.timedOut ? null : r.code, out: `${r.stdout}\n${r.stderr}`, stdout: r.stdout };
+    }
+    const r = await run('/bin/sh', ['-c', claudeArgsSh(c)], { cwd, env, timeoutMs });
+    return { code: r.timedOut ? null : r.code, out: `${r.stdout}\n${r.stderr}`, stdout: r.stdout };
+  }
+
+  /**
+   * Open a terminal at `cwd`, optionally running claude in it. `keepOpen: false`: the terminal
+   * closes when claude exits (as when you detach from a background session), unless it failed.
+   */
+  async open(cwd: string, title: string, claude?: ClaudeCommand, opts: { keepOpen?: boolean } = {}): Promise<string> {
     assertDir(cwd);
     const env = cleanEnv();
     const kind = this.pick();
+    const keep = opts.keepOpen !== false || !claude;
     const safeTitle = title.replace(/[;"\r\n]/g, ' ').slice(0, 60) || 'clamux';
     if (kind === 'custom') return this.openCustom(cwd, safeTitle, claude, env);
 
     if (process.platform === 'win32') {
       const shell = this.winShell();
-      const script = claude ? `${claudeArgsPs(claude, shell.legacy)}` : '';
+      const script = claude ? `${claudeArgsPs(claude, shell.legacy)}${keep ? '' : "; if ($LASTEXITCODE) { Read-Host 'clamux: press Enter to close' }"}` : '';
       const encoded = script ? Buffer.from(script, 'utf16le').toString('base64') : '';
-      const shellArgs = script ? [shell.exe, '-NoExit', '-EncodedCommand', encoded] : [shell.exe, '-NoExit'];
+      const shellArgs = script ? [shell.exe, ...(keep ? ['-NoExit'] : []), '-EncodedCommand', encoded] : [shell.exe, '-NoExit'];
       if (kind === 'wt') {
         const esc = (s: string) => s.replace(/;/g, '\\;');
         const args = [...(this.config.newWindow ? ['-w', 'new'] : ['-w', '0']), 'nt', '-d', esc(cwd), '--title', esc(safeTitle), ...shellArgs];
@@ -195,7 +230,11 @@ export class Launcher {
       return `cmd.exe ${line}`;
     }
 
-    const shellCmd = claude ? `${claudeArgsSh(claude)}; exec "\${SHELL:-/bin/bash}" -l` : '';
+    const shellCmd = claude
+      ? keep
+        ? `${claudeArgsSh(claude)}; exec "\${SHELL:-/bin/bash}" -l`
+        : `${claudeArgsSh(claude)} || { printf '\\nclamux: press Enter to close'; read -r _; }`
+      : '';
     if (process.platform === 'darwin') {
       if (kind === 'iterm') {
         const cmd = `cd ${shQuote(cwd)}${shellCmd ? ' && ' + shellCmd : ''}`;

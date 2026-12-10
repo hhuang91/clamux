@@ -137,3 +137,23 @@ describe('plan limits to show', () => {
     expect(planWindowReset(a.fiveHour, now)).toBe(false);
   });
 });
+
+describe('messages about actions outside the machine', () => {
+  it('spots commit, push, merge, pull requests, issues, comments and deploys, as words', async () => {
+    const { outwardActions } = await import('../web/src/lib/outward.js');
+    expect(outwardActions('yes, commit and push')).toEqual(['a commit', 'a push']);
+    expect(outwardActions('Please open a PR for this and comment on the issue')).toEqual(['a pull request', 'a comment']);
+    expect(outwardActions('file an issue about the flaky test')).toEqual(['an issue']);
+    expect(outwardActions('merge it into main, then deploy')).toEqual(['a merge', 'a deploy or publish']);
+    // words that only contain them, and issues that are only talked about
+    for (const fine of ['the commitment stands', 'pushover', 'the issue is the cache', 'what does this PR change?', 'add a unit test']) expect(outwardActions(fine)).toEqual([]);
+  });
+
+  it('flags a reply only when it ends asking for one', async () => {
+    const { asksToAct, listActions } = await import('../web/src/lib/outward.js');
+    expect(asksToAct('All 100 tests pass.\n\nCommit the README note and push it to main on GitHub?')).toEqual(['a commit', 'a push']);
+    expect(asksToAct('I committed and pushed it as f5c1113.')).toEqual([]);
+    expect(asksToAct('I pushed it.\n\nShould I also update the docs?')).toEqual([]);
+    expect(listActions(['a commit', 'a push', 'a merge'])).toBe('a commit, a push and a merge');
+  });
+});

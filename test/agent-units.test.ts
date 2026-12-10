@@ -75,6 +75,13 @@ describe('launcher helpers', () => {
     expect(humanCommand('linux', '/w', { sessionId: S, name: "web it's", remoteControl: true })).toBe(`cd '/w' && claude --remote-control 'web it'\\''s' --session-id '${S}' --name 'web it'\\''s'`);
     expect(humanCommand('linux', '/w', { resume: S, remoteControl: false })).toBe(`cd '/w' && claude --resume '${S}'`);
   });
+  it('builds background session commands: --bg picks its own id, attach and plain subcommands are quoted', () => {
+    // no name: --remote-control is followed by --bg, so nothing after it is taken as its name
+    expect(humanCommand('linux', '/w', { background: true, sessionId: S, remoteControl: true, model: 'haiku' })).toBe(`cd '/w' && claude --remote-control --bg --model 'haiku'`);
+    expect(humanCommand('linux', '/w', { background: true, resume: S, name: 'web' })).toBe(`cd '/w' && claude --bg --resume '${S}' --name 'web'`);
+    expect(humanCommand('win32', 'C:\\w', { attach: '710c661b', resume: S })).toBe(`cd "C:\\\\w"; claude attach '710c661b'`);
+    expect(humanCommand('linux', '/w', { args: ['stop', "71'0c"] })).toBe(`cd '/w' && claude 'stop' '71'\\''0c'`);
+  });
 });
 
 describe('mailbox', () => {

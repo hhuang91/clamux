@@ -3,6 +3,7 @@ import { useShallow } from 'zustand/react/shallow';
 import {
   AlertTriangle,
   Check,
+  AppWindow,
   Circle,
   CircleCheck,
   CircleDot,
@@ -24,6 +25,7 @@ import {
   SquareTerminal,
   Unlink,
   MessagesSquare,
+  Power,
   X,
 } from 'lucide-react';
 import type { ConversationItem } from '@shared/protocol';
@@ -414,8 +416,33 @@ export function Drawer() {
           )}
           {s.subpath ? <span className="chip mono">{s.subpath}</span> : null}
           {pr && <PrChip pr={pr} head={wt?.head} last={wt?.lastCommit} prefix="PR " />}
+          {s.bgId && (
+            <span className="chip" title={`A Claude Code background session (claude --bg, id ${s.bgId}): no terminal. Show opens one; Ctrl+Z leaves it running.`}>
+              background
+            </span>
+          )}
         </div>
         <div className="drawer-actions">
+          <button className="btn small" onClick={() => ui.openChat(s.key)}>
+            <Send size={13} /> Message
+          </button>
+          {s.bgId && (
+            <button className="btn small primary" onClick={() => void api.show(s.key)} disabled={!machine?.online} title="Open it in a terminal (claude attach). Ctrl+Z leaves it running and closes the terminal.">
+              <AppWindow size={13} /> Show
+            </button>
+          )}
+          {s.bgId && live && (
+            <button
+              className="btn small red"
+              onClick={() => {
+                if (window.confirm(`Close "${titleOf(s)}"? Claude Code stops it; its conversation is kept, and Show or Resume brings it back.`)) void api.close(s.key);
+              }}
+              disabled={!machine?.online}
+              title="Stop this background session (claude stop). Its conversation is kept."
+            >
+              <Power size={13} /> Close
+            </button>
+          )}
           <button className="btn small" onClick={() => void api.terminal(s.key)} disabled={!machine?.online}>
             <SquareTerminal size={13} /> Terminal here
           </button>
@@ -429,9 +456,6 @@ export function Drawer() {
               </button>
             </>
           )}
-          <button className="btn small" onClick={() => ui.openChat(s.key)}>
-            <Send size={13} /> Message
-          </button>
           <button className="btn small" onClick={() => ui.open({ kind: 'connect', from: s.key })}>
             <Link2 size={13} /> Connect
           </button>

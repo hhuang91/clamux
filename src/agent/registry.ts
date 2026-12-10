@@ -32,6 +32,8 @@ export interface RegistryEntry {
   statusUpdatedAt?: number;
   bridgeSessionId?: string;
   messagingSocketPath?: string;
+  /** background sessions (kind bg): their short id */
+  jobId?: string;
   file: string;
   alive: boolean;
 }
@@ -66,6 +68,7 @@ export function parseRegistryEntry(raw: unknown, file: string): Omit<RegistryEnt
     statusUpdatedAt: num(o.statusUpdatedAt),
     bridgeSessionId: str(o.bridgeSessionId),
     messagingSocketPath: str(o.messagingSocketPath),
+    jobId: str(o.jobId),
     file,
   };
 }

@@ -5,12 +5,13 @@
  */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { AlertTriangle, Bot, ChevronDown, ChevronRight, ChevronUp, ExternalLink, ListChecks, Loader2, PanelRight, Send, Sparkles, SquareTerminal, User, Wrench, X } from 'lucide-react';
+import { AlertTriangle, AppWindow, Bot, ChevronDown, ChevronRight, ChevronUp, ExternalLink, ListChecks, Loader2, PanelRight, Send, Sparkles, SquareTerminal, User, Wrench, X } from 'lucide-react';
 import type { ConversationItem } from '@shared/protocol';
 import type { ClamuxMessage, SessionView } from '@shared/types';
 import { api } from '../api';
 import { deliveryOf } from '../lib/delivery';
-import { clock, hueColor } from '../lib/format';
+import { clock, copyText, hueColor } from '../lib/format';
+import { asksToAct, listActions, outwardActions } from '../lib/outward';
 import { Markdown } from '../lib/markdown';
 import { repoFullName, statusOf, titleOf } from '../lib/model';
 import { toast, ui, useStore } from '../store';
@@ -213,6 +214,8 @@ function ChatPanel({ s }: { s: SessionView }) {
   const text = useStore((st) => st.drafts[s.key] ?? '');
   const setText = (v: string) => ui.setDraft(s.key, v);
   const [sending, setSending] = useState(false);
+  /** sending paused: the message asks for something a session will not do on a note (see outward.ts) */
+  const [held, setHeld] = useState<string[] | null>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const stick = useRef(true);
@@ -296,6 +299,9 @@ function ChatPanel({ s }: { s: SessionView }) {
   }, [items, outbox]);
 
   const rows = useMemo<Row[]>(() => [...group(items ?? []), ...pending.map((msg) => ({ type: 'pending' as const, msg }))], [items, pending]);
+  // the latest reply, if it ends asking you to approve a commit, a push…: nothing answered it yet
+  const last = rows[rows.length - 1];
+  const asking = last?.type === 'item' && last.item.kind === 'assistant' ? asksToAct(last.item.text) : [];
 
   useLayoutEffect(() => {
     const el = bodyRef.current;
@@ -311,9 +317,31 @@ function ChatPanel({ s }: { s: SessionView }) {
     if (r?.cancelPending) toast({ level: 'warning', title: 'Taken out of the queue', body: `${machine?.label ?? 'Its machine'} did not confirm yet; it is told again when it reconnects.` });
   };
 
-  const send = async () => {
+  // where you can say it as yourself: the session in a terminal (background ones), or its claude.ai page
+  const openers: { id: 'show' | 'remote'; run: () => void }[] = [];
+  if (s.bgId && online) openers.push({ id: 'show', run: () => void api.show(s.key) });
+  if (s.remote?.url) {
+    const url = s.remote.url;
+    openers.push({ id: 'remote', run: () => void window.open(url, '_blank', 'noreferrer') });
+  }
+
+  const copyThen = async (open?: () => void) => {
+    const ok = await copyText(text.trim());
+    toast({ level: ok ? 'success' : 'error', title: ok ? 'Copied: paste it there' : 'Could not copy it' }, 2600);
+    if (!ok) return;
+    setHeld(null);
+    ui.setDraft(s.key, '');
+    open?.();
+  };
+
+  const send = async (anyway = false) => {
     const body = text.trim();
     if (!body || sending) return;
+    if (!anyway) {
+      const acts = outwardActions(body);
+      if (acts.length) return setHeld(acts);
+    }
+    setHeld(null);
     const key = s.key;
     setSending(true);
     stick.current = true;
@@ -366,6 +394,11 @@ function ChatPanel({ s }: { s: SessionView }) {
             </div>
           </div>
           <span className="spacer" />
+          {s.bgId && (
+            <button className="btn small ghost" onClick={() => void api.show(s.key)} disabled={!online} title="Open it in a terminal (claude attach); Ctrl+Z leaves it running">
+              <AppWindow size={13} /> Show
+            </button>
+          )}
           {s.remote?.url && (
             <a
               className="btn small ghost"
@@ -441,6 +474,28 @@ function ChatPanel({ s }: { s: SessionView }) {
               </Fragment>
             );
           })}
+          {asking.length > 0 && s.activity !== 'working' && (
+            <div className="act-note">
+              <AlertTriangle size={13} />
+              <span>
+                It asks you to approve {listActions(asking)}. An answer from here reaches it as a note, not as you, so answer where you type
+                {openers.length ? '.' : ': its terminal.'}
+              </span>
+              {openers.map((o) => (
+                <button key={o.id} className="btn small" onClick={o.run}>
+                  {o.id === 'show' ? (
+                    <>
+                      <AppWindow size={12} /> Show
+                    </>
+                  ) : (
+                    <>
+                      <ExternalLink size={12} /> claude.ai
+                    </>
+                  )}
+                </button>
+              ))}
+            </div>
+          )}
           {s.presence === 'live' && s.activity === 'working' && (
             <div className="bubble-row">
               <div className="avatar">
@@ -463,6 +518,38 @@ function ChatPanel({ s }: { s: SessionView }) {
           )}
         </div>
         <div className="chat-compose">
+          {held && (
+            <div className="hold-note" role="alert">
+              <div>
+                <AlertTriangle size={13} /> <b>Looks like this asks for {listActions(held)}.</b> It reaches the session as a note from clamux, not as you typing,
+                so the session (and auto mode) will likely hold back. Say it where you type instead{openers.length ? '' : ': its terminal'}.
+              </div>
+              <div className="hold-acts">
+                {openers.map((o, i) => (
+                  <button key={o.id} className={`btn small${i === 0 ? ' primary' : ''}`} onClick={() => void copyThen(o.run)}>
+                    {o.id === 'show' ? <AppWindow size={12} /> : <ExternalLink size={12} />} Copy and {o.id === 'show' ? 'show it' : 'open on claude.ai'}
+                  </button>
+                ))}
+                {!openers.length && (
+                  <button className="btn small primary" onClick={() => void copyThen()}>
+                    Copy
+                  </button>
+                )}
+                <button
+                  className="btn small"
+                  onClick={() => {
+                    setHeld(null);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  Edit
+                </button>
+                <button className="btn small ghost" onClick={() => void send(true)}>
+                  Send anyway
+                </button>
+              </div>
+            </div>
+          )}
           {delivery.note && (
             <div className={`hint warnline${delivery.ready ? ' soft' : ''}`}>
               <AlertTriangle size={12} />
@@ -478,6 +565,7 @@ function ChatPanel({ s }: { s: SessionView }) {
               placeholder={`Message ${titleOf(s)}…`}
               onChange={(e) => {
                 setText(e.target.value);
+                if (held) setHeld(null);
                 e.target.style.height = 'auto';
                 e.target.style.height = `${Math.min(200, e.target.scrollHeight)}px`;
               }}
