@@ -405,6 +405,8 @@ function build(): Demo {
       { kind: 'tool', toolName: 'Bash', text: 'List the PRs merged since v2.13', at: now - 3 * H + MIN },
       { kind: 'tool', toolName: 'Write', text: 'docs/releases/2.14.md', at: now - 3 * H + 6 * MIN },
       { kind: 'assistant', text: RELEASE_REPLY, at: now - 4 * MIN },
+      // the recap Claude Code adds a few minutes after a turn: the question still waits
+      { kind: 'system', text: 'While you were away: the v2.14 release notes are drafted and a preview page is published; it waits for you to approve the commit and push.', at: now - MIN },
     ],
     [apiKey]: [
       ...earlierWork(now - 27 * H),

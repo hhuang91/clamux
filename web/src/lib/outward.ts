@@ -35,3 +35,17 @@ export function asksToAct(text: string): string[] {
 export function listActions(labels: string[]): string {
   return labels.length <= 1 ? (labels[0] ?? '') : `${labels.slice(0, -1).join(', ')} and ${labels[labels.length - 1]}`;
 }
+
+/**
+ * What the latest reply asks you to approve, if nothing answered it: only notes came after it,
+ * like the "while you were away" recap Claude Code adds minutes after a turn, or a compaction.
+ * Anything else after it (a message, more tool runs) means it has moved on.
+ */
+export function pendingAsk(rows: { kind: string; text?: string }[]): string[] {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const r = rows[i]!;
+    if (r.kind === 'system') continue;
+    return r.kind === 'assistant' && r.text ? asksToAct(r.text) : [];
+  }
+  return [];
+}

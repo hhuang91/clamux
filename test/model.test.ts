@@ -157,3 +157,18 @@ describe('messages about actions outside the machine', () => {
     expect(listActions(['a commit', 'a push', 'a merge'])).toBe('a commit, a push and a merge');
   });
 });
+
+describe('a reply still waiting for approval', () => {
+  it('stays waiting through notes Claude Code adds later, not through anything else', async () => {
+    const { pendingAsk } = await import('../web/src/lib/outward.js');
+    const ask = { kind: 'assistant', text: 'Done.\n\nCommit it and push to main?' };
+    expect(pendingAsk([ask])).toEqual(['a commit', 'a push']);
+    // the "while you were away" recap and compaction notes come later: still waiting
+    expect(pendingAsk([ask, { kind: 'system', text: 'While you were away: …' }])).toEqual(['a commit', 'a push']);
+    // an answer, a queued message or more work: moved on
+    expect(pendingAsk([ask, { kind: 'clamux', text: 'yes' }])).toEqual([]);
+    expect(pendingAsk([ask, { kind: 'pending' }])).toEqual([]);
+    expect(pendingAsk([ask, { kind: 'tools' }])).toEqual([]);
+    expect(pendingAsk([])).toEqual([]);
+  });
+});

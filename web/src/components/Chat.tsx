@@ -11,7 +11,7 @@ import type { ClamuxMessage, SessionView } from '@shared/types';
 import { api } from '../api';
 import { deliveryOf } from '../lib/delivery';
 import { clock, copyText, hueColor } from '../lib/format';
-import { asksToAct, listActions, outwardActions } from '../lib/outward';
+import { listActions, outwardActions, pendingAsk } from '../lib/outward';
 import { Markdown } from '../lib/markdown';
 import { repoFullName, statusOf, titleOf } from '../lib/model';
 import { toast, ui, useStore } from '../store';
@@ -299,9 +299,8 @@ function ChatPanel({ s }: { s: SessionView }) {
   }, [items, outbox]);
 
   const rows = useMemo<Row[]>(() => [...group(items ?? []), ...pending.map((msg) => ({ type: 'pending' as const, msg }))], [items, pending]);
-  // the latest reply, if it ends asking you to approve a commit, a push…: nothing answered it yet
-  const last = rows[rows.length - 1];
-  const asking = last?.type === 'item' && last.item.kind === 'assistant' ? asksToAct(last.item.text) : [];
+  // the latest reply, if it ends asking you to approve a commit, a push… and nothing answered it
+  const asking = pendingAsk(rows.map((r) => (r.type === 'item' ? { kind: r.item.kind, text: r.item.text } : { kind: r.type })));
 
   useLayoutEffect(() => {
     const el = bodyRef.current;
