@@ -89,6 +89,6 @@ export const api = {
   cancelMessage: (id: string) => act<ClamuxMessage>('message.cancel', { id }),
   connect: (a: string, b: string, note?: string) => act<SessionLink>('connect', { a, b, note }, 'Connected: both sessions got an introduction'),
   settings: (patch: Partial<HubSettings>) => act<HubSettings>('settings.update', { patch }),
-  machine: (machineId: string, patch: { label?: string; hue?: number }) => act('machine.update', { machineId, ...patch }),
+  machine: (machineId: string, patch: { label?: string; hue?: number; ssh?: string }) => act('machine.update', { machineId, ...patch }),
   forgetMachine: (machineId: string) => act('machine.forget', { machineId }),
 };

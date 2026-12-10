@@ -44,6 +44,8 @@ export interface MachineInfo {
   statusLineScript?: string;
   /** Whether Claude Code's user settings run it. */
   statusLine?: StatusLineSetup;
+  /** Where its agent found claude (for ssh from the hub PC: no login shell needed). */
+  claudePath?: string;
 }
 
 /** One usage window of a claude.ai plan (Pro, Max, Ultra), as Claude Code's status line reports it. */
@@ -68,6 +70,8 @@ export interface Machine extends MachineInfo {
   online: boolean;
   /** This machine runs the hub (the command center). */
   isHub: boolean;
+  /** How the hub PC reaches it with ssh (set in Settings): Show opens its background sessions on the hub PC. */
+  ssh?: string;
   lastSeen: number;
   connectedAt?: number;
   address?: string;

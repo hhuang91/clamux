@@ -71,6 +71,8 @@ export interface ClaudeCommand {
   attach?: string;
   /** a plain subcommand such as ['stop', id] (everything else is ignored); each word is quoted */
   args?: string[];
+  /** not claude itself: ssh to another machine and run `remote` there (Show across machines) */
+  ssh?: { target: string; remote: string };
 }
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -85,6 +87,7 @@ export function sanitizeEffort(v: unknown): string | undefined {
 }
 
 function claudeArgsPs(c: ClaudeCommand, legacyPs: boolean): string {
+  if (c.ssh) return `ssh -t -- ${psQuote(c.ssh.target)} ${psQuote(c.ssh.remote)}`;
   if (c.attach) return `claude attach ${psQuote(c.attach)}`;
   if (c.args) return ['claude', ...c.args.map(psQuote)].join(' ');
   const parts = ['claude'];
@@ -106,6 +109,7 @@ function claudeArgsPs(c: ClaudeCommand, legacyPs: boolean): string {
 }
 
 function claudeArgsSh(c: ClaudeCommand): string {
+  if (c.ssh) return `ssh -t -- ${shQuote(c.ssh.target)} ${shQuote(c.ssh.remote)}`;
   if (c.attach) return `claude attach ${shQuote(c.attach)}`;
   if (c.args) return ['claude', ...c.args.map(shQuote)].join(' ');
   const parts = ['claude'];

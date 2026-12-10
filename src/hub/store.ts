@@ -11,6 +11,8 @@ export interface MachineRecord {
   hue: number;
   lastSeen: number;
   label?: string;
+  /** ssh target from the hub PC (Settings → Machines) */
+  ssh?: string;
 }
 
 export interface HubData {

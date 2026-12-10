@@ -55,3 +55,16 @@ export function startupQuestion(raw: string): string | undefined {
   const asks = [...lines].reverse().find((l) => /\?$/.test(l) && l.length <= 200);
   return asks ? `Asks: ${asks}` : undefined;
 }
+
+/**
+ * What ssh runs on the other machine to open one of its background sessions: the claude its agent
+ * found (a plain path needs no quoting), else claude through a login shell, so the PATH of a login
+ * applies (`ssh host command` often lacks ~/.local/bin).
+ */
+export function sshAttachCommand(bgId: string, platform?: string, claudePath?: string): string {
+  if (!isBgId(bgId)) throw new Error('not a background session id');
+  const id = bgId.toLowerCase();
+  const plain = claudePath && /^[\w:./\\-]+$/.test(claudePath) ? claudePath : undefined;
+  if (platform === 'win32') return `${plain ?? 'claude'} attach ${id}`;
+  return plain ? `${plain} attach ${id}` : `exec $SHELL -lic 'claude attach ${id}'`;
+}

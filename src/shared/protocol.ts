@@ -85,6 +85,8 @@ export interface AgentMethods {
   'session.show': { sessionId: string; title?: string };
   /** stop a background session (claude stop); its conversation stays */
   'session.close': { sessionId: string };
+  /** on the hub PC: a terminal that opens another machine's background session over ssh */
+  'ssh.attach': { target: string; bgId: string; platform?: string; claudePath?: string; title?: string };
   'folder.open': { path: string };
   'editor.open': { path: string };
   'worktree.create': { repoId: string; path: string; branch: string; base?: string; createBranch: boolean };

@@ -29,6 +29,7 @@ import type {
 } from '../shared/types.js';
 import { issueNumbersFromBranch, issueNumbersFromFolder } from '../shared/issues.js';
 import { parsePlanLimits } from '../shared/planLimits.js';
+import { sshTarget } from '../shared/ssh.js';
 import { baseName, joinPath, makeHandle, splitPath } from '../shared/paths.js';
 import { VERSION } from '../util/config.js';
 import { logger } from '../util/log.js';
@@ -84,7 +85,7 @@ export class Hub extends EventEmitter {
     this.store = new HubStore(opts.dataDir);
     // offline machines: show their last-known state
     for (const [id, rec] of Object.entries(this.store.data.machines)) {
-      this.machines.set(id, { ...rec.info, label: rec.label ?? rec.info.label, online: false, isHub: id === opts.machineId, lastSeen: rec.lastSeen, hue: rec.hue });
+      this.machines.set(id, { ...rec.info, label: rec.label ?? rec.info.label, online: false, isHub: id === opts.machineId, lastSeen: rec.lastSeen, hue: rec.hue, ssh: rec.ssh });
       const cache = this.store.loadMachineCache(id);
       if (cache) this.applySnapshot(id, cache, false);
     }
@@ -150,9 +151,10 @@ export class Hub extends EventEmitter {
     const rec = this.store.data.machines[info.id];
     const hue = this.hueFor(info.id);
     const label = rec?.label ?? info.label;
-    const machine: Machine = { ...info, label, online: true, isHub: info.id === this.opts.machineId, lastSeen: Date.now(), connectedAt: Date.now(), address: conn.address, hue };
+    const machine: Machine = { ...info, label, online: true, isHub: info.id === this.opts.machineId, lastSeen: Date.now(), connectedAt: Date.now(), address: conn.address, hue, ssh: rec?.ssh };
     this.machines.set(info.id, machine);
-    this.store.data.machines[info.id] = { info, hue, lastSeen: Date.now(), label: rec?.label };
+    // the record keeps what the user set (label, ssh); the rest comes from the agent
+    this.store.data.machines[info.id] = { ...rec, info, hue, lastSeen: Date.now(), label: rec?.label };
     this.store.save();
     this.queueUpsert('machines', [machine]);
     log.info(`machine online: ${label} (${info.platform}${conn.local ? ', this PC' : `, ${conn.address ?? 'remote'}`})`);
@@ -776,7 +778,14 @@ export class Hub extends EventEmitter {
         // a background session, in a terminal (claude attach)
         const s = this.session(p.key);
         const v = this.views.get(s.key);
-        return this.agentFor(s.machineId).call('session.show', { sessionId: s.sessionId, title: v?.meta.label ?? s.agentName ?? s.aiTitle });
+        const title = v?.meta.label ?? s.agentName ?? s.aiTitle;
+        // on another machine the hub PC reaches with ssh: the terminal opens here, on the hub PC
+        const ssh = this.store.data.machines[s.machineId]?.ssh;
+        if (ssh && s.bgId && s.machineId !== this.opts.machineId && this.agents.has(this.opts.machineId)) {
+          const m = this.machines.get(s.machineId);
+          return this.agentFor(this.opts.machineId).call('ssh.attach', { target: ssh, bgId: s.bgId, platform: m?.platform, claudePath: m?.claudePath, title });
+        }
+        return this.agentFor(s.machineId).call('session.show', { sessionId: s.sessionId, title });
       }
       case 'session.close': {
         // a background session (claude stop): its conversation stays
@@ -912,8 +921,14 @@ export class Hub extends EventEmitter {
         if (!rec || !m) throw new Error('unknown machine');
         if (typeof p.label === 'string') rec.label = p.label.trim() || undefined;
         if (typeof p.hue === 'number') rec.hue = p.hue;
+        if ('ssh' in p) {
+          const raw = typeof p.ssh === 'string' ? p.ssh.trim() : '';
+          const target = raw ? sshTarget(raw) : undefined;
+          if (raw && !target) throw new Error('not an ssh target: use an alias from ~/.ssh/config, user@host or user@host:port');
+          rec.ssh = target;
+        }
         this.store.save();
-        const next = { ...m, label: rec.label ?? rec.info.label, hue: rec.hue };
+        const next = { ...m, label: rec.label ?? rec.info.label, hue: rec.hue, ssh: rec.ssh };
         this.machines.set(id, next);
         this.queueUpsert('machines', [next]);
         return next;

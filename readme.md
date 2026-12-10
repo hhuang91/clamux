@@ -199,6 +199,39 @@ next time `node clamux.mjs agent` is enough. Each machine shows up as its own la
 (terminal, resume, new session) run on that machine. A Tailscale/VPN address works the same as
 a LAN one; set `CLAMUX_ALLOWED_HOSTS=my-pc.tailnet.ts.net` on the hub to use a host name.
 
+### Optional: open their sessions on this PC (ssh)
+
+**Show** opens a background session in a terminal on the machine it runs on, so for a session on
+another machine the terminal appears over there. To get it on the hub PC instead, let clamux open
+it over ssh: it runs `ssh -t <target> claude attach <id>` in a terminal here, and Ctrl+Z leaves
+the session running and closes the connection. clamux never sees a password or key: it runs your
+own `ssh`, with your keys and `~/.ssh/config`.
+
+1. **An ssh server on the other machine.** Debian / Ubuntu: `sudo apt install openssh-server`.
+   macOS: System Settings → General → Sharing → Remote Login. Windows: Settings → System →
+   Optional features → OpenSSH Server, then `Start-Service sshd` in an admin PowerShell.
+2. **Key login from the hub PC**, so no password prompt gets in the way. On the hub PC (Windows):
+
+   ```powershell
+   ssh-keygen -t ed25519      # once, if you have no key yet (Enter for the defaults)
+   type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh you@other-machine "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+   ```
+
+   On macOS / Linux, `ssh-copy-id you@other-machine` does the second step. For a Windows machine
+   as the target, the key goes into `C:\Users\you\.ssh\authorized_keys` there, or into
+   `C:\ProgramData\ssh\administrators_authorized_keys` for an administrator account.
+3. **Check it:** `ssh you@other-machine claude --version` prints a version without asking for a
+   password. (If it says `claude` is not found, the next step still works: clamux runs claude
+   where that machine's clamux found it.)
+4. **Tell clamux:** Settings → Machines, the ssh field next to that machine. Enter
+   `you@other-machine`, `you@other-machine:2222`, or a `Host` alias from `~/.ssh/config`, the
+   easiest place for a port, user or key file. Leave it empty to go back to opening there.
+
+From then on, Show opens that machine's background sessions in a terminal on the hub PC. The hub
+PC needs an ssh client: built into Windows 10 and 11 (Settings → Optional features → OpenSSH
+Client if it is missing), macOS and Linux. Close, messages and everything else keep going through
+the clamux helper on that machine and need no ssh.
+
 ## Commands
 
 | | |

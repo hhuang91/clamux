@@ -570,6 +570,11 @@ export function AddMachineDialog() {
       <div className="hint">
         For permission alerts and messaging on that machine too, also run <code>node clamux.mjs plugin install</code> there. {hub.urls.length > 1 ? `This PC's addresses: ${hub.urls.join(', ')}.` : ''}
       </div>
+      <div className="hint">
+        <b>Optional: open its sessions on this PC.</b> Show opens a background session in a terminal on the machine it runs on. To get it here instead, let this PC log in
+        to that machine with an ssh key (<code>ssh you@that-machine</code> works without a password), then enter that target under Settings → Machines. Step by step: the
+        README, under More machines.
+      </div>
     </Modal>
   );
 }
@@ -637,6 +642,16 @@ export function SettingsDialog() {
             <span className="dot" style={{ background: hueColor(m.hue) }} />
             <input className="input" style={{ width: 220 }} defaultValue={m.label} onBlur={(e) => e.target.value !== m.label && void api.machine(m.id, { label: e.target.value })} />
             <input type="range" min={0} max={359} defaultValue={m.hue} title="Color" onMouseUp={(e) => void api.machine(m.id, { hue: Number((e.target as HTMLInputElement).value) })} />
+            {!m.isHub && (
+              <input
+                className="input mono"
+                style={{ width: 200 }}
+                defaultValue={m.ssh ?? ''}
+                placeholder="ssh: you@host or alias"
+                title="How this PC reaches it with ssh (key login, no password): Show then opens its background sessions in a terminal here. Empty: they open on that machine. See More machines in the README."
+                onBlur={(e) => e.target.value.trim() !== (m.ssh ?? '') && void api.machine(m.id, { ssh: e.target.value.trim() })}
+              />
+            )}
             <span className="hint">
               {m.hostname} · {m.platform} · {m.online ? 'online' : `offline ${ago(m.lastSeen)}`}
             </span>

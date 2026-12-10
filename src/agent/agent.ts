@@ -22,7 +22,8 @@ import { Mailbox } from './mailbox.js';
 import { previewFile } from './artifacts.js';
 import { installStatusLine, LIMITS_FILE, readPlanLimits, statusLineSetup } from './planLimits.js';
 import { bundledPluginVersion, readPluginInstall, type PluginInstall } from './pluginState.js';
-import { isBgId, lastLine, notTrusted, parseBackgrounded, startupQuestion } from './background.js';
+import { isBgId, lastLine, notTrusted, parseBackgrounded, sshAttachCommand, startupQuestion } from './background.js';
+import { sshTarget } from '../shared/ssh.js';
 import { SessionRegistry, type RegistryEntry } from './registry.js';
 import { TranscriptIndex } from './transcripts.js';
 import { UsageIndex } from './usage.js';
@@ -122,6 +123,7 @@ export class Agent extends EventEmitter {
       claudeDir,
       agentVersion: VERSION,
       hookPort: opts.config.agent.port,
+      claudePath: which('claude') ?? undefined,
       capabilities: {
         git: !!which('git'),
         gh: !!which('gh'),
@@ -778,6 +780,16 @@ export class Agent extends EventEmitter {
         // leaving it (Ctrl+Z) closes the terminal; attaching restarts a stopped session
         logLaunch('show', await this.launcher.open(cwd, title, { attach: bgId }, { keepOpen: false }));
         return { ok: true, id };
+      }
+      case 'ssh.attach': {
+        // the hub PC showing a background session of another machine: a terminal here, ssh to there
+        const target = sshTarget(p.target);
+        if (!target) throw new Error('not an ssh target: use an alias from ~/.ssh/config, user@host or user@host:port');
+        if (!isBgId(p.bgId)) throw new Error('not a background session id');
+        if (!which('ssh')) throw new Error('ssh is not installed on this PC (Windows: Settings → Optional features → OpenSSH Client)');
+        const remote = sshAttachCommand(p.bgId, typeof p.platform === 'string' ? p.platform : undefined, typeof p.claudePath === 'string' ? p.claudePath : undefined);
+        logLaunch('show over ssh', await this.launcher.open(os.homedir(), String(p.title ?? target), { ssh: { target, remote } }, { keepOpen: false }));
+        return { ok: true };
       }
       case 'session.close': {
         const { id, bgId } = this.bgSession(p.sessionId, 'this session runs in its own terminal: close it there');
