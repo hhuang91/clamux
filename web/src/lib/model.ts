@@ -1,5 +1,5 @@
 /** Derived view-model: titles, statuses, attention, and the map tree. Pure functions of the store. */
-import type { HubSettings, Issue, IssueKey, Machine, PullRequest, Repo, SessionView, WorktreeInfo } from '@shared/types';
+import type { HubSettings, Issue, IssueKey, Machine, PlanLimits, PlanWindow, PullRequest, Repo, SessionView, WorktreeInfo } from '@shared/types';
 import { baseName, dirName, relativeInside, shortPath } from '@shared/paths';
 import type { Store } from '../store';
 
@@ -123,6 +123,33 @@ export function movedSincePr(pr: PullRequest, head: string | undefined, last?: {
   if (pr.headOid.startsWith(head) || head.startsWith(pr.headOid)) return false;
   const doneAt = pr.mergedAt ?? pr.closedAt;
   return !!doneAt && !!last?.at && last.at > doneAt;
+}
+
+export interface PlanReading {
+  machine: Machine;
+  limits: PlanLimits;
+}
+
+/** A window that has reset since it was read: its number is no longer current. */
+export function planWindowReset(w: PlanWindow, now: number): boolean {
+  return w.resetsAt !== undefined && w.resetsAt <= now;
+}
+
+/**
+ * The plan limits to show: the latest reading from any machine, and readings that look like
+ * another account (a window still open that resets at another time). Older readings of the same
+ * account are left out: its usage only grows until a window resets.
+ */
+export function planReadings(machines: Record<string, Machine>, now: number): { latest?: PlanReading; others: PlanReading[] } {
+  const all = Object.values(machines)
+    .flatMap((m) => (m.limits ? [{ machine: m, limits: m.limits }] : []))
+    .sort((a, b) => b.limits.at - a.limits.at);
+  const [latest, ...rest] = all;
+  if (!latest) return { others: [] };
+  const near = (x?: number, y?: number) => x !== undefined && y !== undefined && Math.abs(x - y) <= 10 * 60_000;
+  const sameAccount = (a: PlanLimits, b: PlanLimits) => near(a.fiveHour?.resetsAt, b.fiveHour?.resetsAt) || near(a.sevenDay?.resetsAt, b.sevenDay?.resetsAt);
+  const open = (l: PlanLimits) => [l.fiveHour, l.sevenDay].some((w) => w?.resetsAt !== undefined && w.resetsAt > now);
+  return { latest, others: rest.filter((r) => open(r.limits) && !sameAccount(r.limits, latest.limits)) };
 }
 
 export function prForBranch(repoId: string | undefined, branch: string | undefined, prs: Record<string, PullRequest>): PullRequest | undefined {

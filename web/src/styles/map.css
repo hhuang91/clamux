@@ -803,6 +803,9 @@ button.lane-badge:hover {
 
 /* usage: a pill in the top bar and the dropdown it opens */
 .usage-pill-wrap {
+  /* one hue for every bar (ranked bars, plan meters), gray for the folded tail */
+  --usage-bar: #257de0;
+  --usage-other: #bdb8af;
   position: relative;
 }
 .pill.on {
@@ -810,9 +813,6 @@ button.lane-badge:hover {
   background: var(--surface-hover);
 }
 .usage-pop {
-  /* one hue for every bar (ranked bars), gray for the folded tail */
-  --usage-bar: #257de0;
-  --usage-other: #bdb8af;
   position: absolute;
   top: calc(100% + 8px);
   right: 0;
@@ -826,9 +826,102 @@ button.lane-badge:hover {
   background: var(--surface);
   box-shadow: var(--shadow-2, 0 12px 32px rgba(0, 0, 0, 0.18));
 }
-[data-theme='dark'] .usage-pop {
+[data-theme='dark'] .usage-pill-wrap {
   --usage-bar: #338ced;
   --usage-other: #5d5850;
+}
+
+/* plan limits: a meter per window, in the bars' hue; amber from 75%, red from 90%, with an icon
+   and words as well */
+.plan-meters {
+  display: grid;
+  gap: 12px;
+}
+.plan-meter-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+}
+.plan-meter-head b {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+.plan-meter-track {
+  height: 8px;
+  margin: 4px 0 5px;
+  border-radius: 4px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.plan-meter-track > span {
+  display: block;
+  height: 100%;
+  border-radius: 4px;
+  background: var(--usage-bar);
+}
+.plan-meter.warning .plan-meter-track > span,
+.pill[data-level='warning'] .pill-meter > span {
+  background: var(--c-cache);
+}
+.plan-meter.critical .plan-meter-track > span,
+.pill[data-level='critical'] .pill-meter > span {
+  background: var(--c-waiting);
+}
+.plan-meter-foot {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.plan-meter.warning .plan-meter-foot svg,
+.pill[data-level='warning'] > svg {
+  color: var(--c-cache);
+}
+.plan-meter.critical .plan-meter-foot svg,
+.pill[data-level='critical'] > svg {
+  color: var(--c-waiting);
+}
+.plan-from {
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.plan-snippet {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  margin-top: 8px;
+  padding: 8px 6px 8px 10px;
+  border-radius: var(--r-s);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  font-family: var(--mono);
+  font-size: 11.5px;
+}
+.plan-snippet code {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+.usage-note.first {
+  margin-top: 0;
+}
+/* the pill: a small meter of the 5-hour limit */
+.pill-meter {
+  display: inline-block;
+  width: 30px;
+  height: 5px;
+  margin-left: 2px;
+  border-radius: 3px;
+  background: var(--surface-3);
+  overflow: hidden;
+}
+.pill-meter > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: var(--usage-bar);
 }
 .usage-line {
   display: flex;

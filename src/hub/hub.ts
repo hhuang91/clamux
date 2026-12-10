@@ -6,7 +6,7 @@
 import { randomUUID } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import os from 'node:os';
-import type { AgentDelta, AgentEntities, AgentEvent, AgentHello, ConversationItem, ConversationPage, HubToUi, PeerInfo } from '../shared/protocol.js';
+import type { AgentDelta, AgentEntities, AgentEvent, AgentHello, ConversationItem, ConversationPage, HubToUi, MachinePatch, PeerInfo } from '../shared/protocol.js';
 import type {
   ClamuxMessage,
   CollectionName,
@@ -28,6 +28,7 @@ import type {
   WorktreeInfo,
 } from '../shared/types.js';
 import { issueNumbersFromBranch, issueNumbersFromFolder } from '../shared/issues.js';
+import { parsePlanLimits } from '../shared/planLimits.js';
 import { baseName, joinPath, makeHandle, splitPath } from '../shared/paths.js';
 import { VERSION } from '../util/config.js';
 import { logger } from '../util/log.js';
@@ -142,7 +143,7 @@ export class Hub extends EventEmitter {
   }
 
   attachAgent(conn: AgentConn, hello: AgentHello): void {
-    const info = hello.machine;
+    const info = { ...hello.machine, limits: parsePlanLimits(hello.machine.limits) };
     const prev = this.agents.get(info.id);
     if (prev && prev !== conn) prev.close('replaced by a new connection');
     this.agents.set(info.id, conn);
@@ -248,8 +249,30 @@ export class Hub extends EventEmitter {
   }
 
   onAgentEvent(machineId: string, ev: AgentEvent): void {
+    if (ev?.type === 'machine') return this.patchMachine(machineId, ev.patch);
     // Transitions are derived from session state (noticeTransition); hook events only add detail.
     log.debug(`event from ${machineId}: ${ev.type}`);
+  }
+
+  /** Details of a machine that change while its agent runs: plan limits, status line setup. */
+  private patchMachine(machineId: string, raw: unknown): void {
+    const m = this.machines.get(machineId);
+    if (!m || !raw || typeof raw !== 'object') return;
+    const p = raw as Record<string, unknown>;
+    const patch: MachinePatch = {};
+    const limits = parsePlanLimits(p.limits);
+    if (limits) patch.limits = limits;
+    if (p.statusLine === 'clamux' || p.statusLine === 'other' || p.statusLine === 'none') patch.statusLine = p.statusLine;
+    if (typeof p.statusLineScript === 'string' && p.statusLineScript.length <= 500) patch.statusLineScript = p.statusLineScript;
+    if (!Object.keys(patch).length) return;
+    const next = { ...m, ...patch };
+    this.machines.set(machineId, next);
+    const rec = this.store.data.machines[machineId];
+    if (rec) {
+      rec.info = { ...rec.info, ...patch };
+      this.store.save();
+    }
+    this.queueUpsert('machines', [next]);
   }
 
   /** Agent → hub calls (from processes inside sessions on that machine). */

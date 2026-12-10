@@ -145,6 +145,16 @@ function build(): Demo {
   const studio = machine('demo-studio', 'STUDIO-PC', 'win32', 'C:\\Users\\alex');
   const lab = machine('demo-lab', 'lab-gpu-01', 'linux', '/home/alex');
   const mac = machine('demo-mac', 'alex-macbook', 'darwin', '/Users/alex');
+  // plan limits as clamux's status line saved them: the same account on both PCs, the lab's older;
+  // the laptop has no status line yet
+  studio.statusLineScript = 'C:\\Users\\alex\\.clamux\\statusline.mjs';
+  studio.statusLine = 'clamux';
+  studio.limits = { fiveHour: { usedPct: 62, resetsAt: now + 2 * H + 13 * MIN }, sevenDay: { usedPct: 81, resetsAt: now + 3 * D + 4 * H }, at: now - 2 * MIN };
+  lab.statusLineScript = '/home/alex/.clamux/statusline.mjs';
+  lab.statusLine = 'clamux';
+  lab.limits = { fiveHour: { usedPct: 57, resetsAt: now + 2 * H + 13 * MIN }, sevenDay: { usedPct: 80, resetsAt: now + 3 * D + 4 * H }, at: now - 25 * MIN };
+  mac.statusLineScript = '/Users/alex/.clamux/statusline.mjs';
+  mac.statusLine = 'none';
 
   // ── STUDIO-PC
   const sMain = wt(studio.id, STOREFRONT, 'C:\\dev\\storefront', 'main', true, { behind: 3 });

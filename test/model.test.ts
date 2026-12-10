@@ -118,3 +118,22 @@ describe('moved on since the PR', () => {
     expect(movedSincePr(merged, undefined, { at: 2_000 })).toBe(false);
   });
 });
+
+describe('plan limits to show', () => {
+  it('takes the latest reading, leaves out older ones of the same account, keeps another account', async () => {
+    const { planReadings, planWindowReset } = await import('../web/src/lib/model.js');
+    const m = (id: string, limits?: unknown) => ({ id, label: id, limits }) as never;
+    const now = 1_000_000_000;
+    const H = 3_600_000;
+    const a = { fiveHour: { usedPct: 62, resetsAt: now + 2 * H }, sevenDay: { usedPct: 18, resetsAt: now + 80 * H }, at: now - 60_000 };
+    const aOld = { fiveHour: { usedPct: 57, resetsAt: now + 2 * H + 30_000 }, sevenDay: { usedPct: 17, resetsAt: now + 80 * H }, at: now - 25 * 60_000 };
+    const other = { fiveHour: { usedPct: 10, resetsAt: now + 4 * H }, sevenDay: { usedPct: 70, resetsAt: now + 20 * H }, at: now - 30 * 60_000 };
+    const gone = { fiveHour: { usedPct: 90, resetsAt: now - H }, at: now - 6 * H };
+    const r = planReadings({ a: m('a', a), b: m('b', aOld), c: m('c', other), d: m('d', gone), e: m('e') }, now);
+    expect(r.latest?.machine.id).toBe('a');
+    expect(r.others.map((x) => x.machine.id)).toEqual(['c']);
+    expect(planReadings({ e: m('e') }, now)).toEqual({ others: [] });
+    expect(planWindowReset(gone.fiveHour, now)).toBe(true);
+    expect(planWindowReset(a.fiveHour, now)).toBe(false);
+  });
+});

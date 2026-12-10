@@ -16,6 +16,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Agent } from './agent/agent.js';
+import { STATUS_LINE_FILE, statusLineSetup } from './agent/planLimits.js';
 import { startLocalServer } from './agent/localServer.js';
 import { HubClient } from './agent/remote.js';
 import { Hub, type AgentConn } from './hub/hub.js';
@@ -292,6 +293,12 @@ async function cmdDoctor(cfg: ClamuxConfig): Promise<void> {
     ? (await run('claude', ['plugin', 'list'], { timeoutMs: 30_000 }).catch(() => ({ stdout: '' }))).stdout.includes('clamux@clamux')
     : false;
   check(plugin, 'clamux Claude Code plugin installed', 'optional: `clamux plugin install` for permission alerts and messaging');
+  const statusLine = statusLineSetup(cd, path.join(clamuxHome(), STATUS_LINE_FILE));
+  check(
+    statusLine === 'clamux',
+    statusLine === 'other' ? 'status line: another command' : "clamux's status line in Claude Code's settings",
+    statusLine === 'other' ? `pass its input on to clamux's too for plan limits (README: "Plan limits")` : 'optional: for plan limits (README: "Plan limits")',
+  );
   await cmdStatus(cfg);
 }
 

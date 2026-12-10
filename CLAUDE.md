@@ -33,6 +33,9 @@ npm run dev         # hub with tsx watch + Vite dev server on :5173
 - Claude Code's transcript and registry formats are internal and change between versions:
   parse defensively, treat every field as optional, ignore unknown line types. Keep that
   parsing in `transcriptParse.ts` / `registry.ts` and cover it with tests.
+- `src/agent/statusline.mjs` is bundled, written to `~/.clamux/statusline.mjs` by the agent and run
+  by Claude Code after every reply (once the user adds it as their status line): plain JS, node
+  built-ins only, fast, every input field optional.
 - Never write to `~/.claude`. Changing the user's Claude Code config (plugin install) must ask
   first.
 - Spawn with argument arrays and `windowsHide: true`; never interpolate untrusted text into a

@@ -28,6 +28,8 @@ await build({
   define: {
     __CLAMUX_VERSION__: JSON.stringify(pkg.version),
     __CLAMUX_PLUGIN_FILES__: JSON.stringify(collect('plugin')),
+    // the status line script the agent installs as ~/.clamux/statusline.mjs
+    __CLAMUX_STATUSLINE__: JSON.stringify(readFileSync('src/agent/statusline.mjs', 'utf8')),
   },
   external: ['bufferutil', 'utf-8-validate'],
   legalComments: 'none',

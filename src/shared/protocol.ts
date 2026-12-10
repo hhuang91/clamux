@@ -48,7 +48,11 @@ export interface AgentDelta {
   remove: Partial<Record<AgentCollection, string[]>>;
 }
 
+/** Machine details that change while the agent runs. */
+export type MachinePatch = Partial<Pick<MachineInfo, 'limits' | 'statusLine' | 'statusLineScript'>>;
+
 export type AgentEvent =
+  | { type: 'machine'; patch: MachinePatch }
   | { type: 'hook'; sessionKey: string; event: string; notice?: PendingNotice; at: number; detail?: string }
   | { type: 'send'; fromKey: string; to: string; text: string; at: number };
 

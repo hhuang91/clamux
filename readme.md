@@ -49,10 +49,11 @@ You keep using `claude` in your terminals exactly as before. clamux watches them
   new branch or another one; with the model and effort you pick; named so other sessions can
   find it), open the folder, open in VS Code. A branch checked out in another worktree is
   refused up front, with the reason.
-- **Usage**: a pill in the top bar with the last 5 hours' total; it opens which sessions used
-  the most over the last 5 hours and 7 days, ranked by what their tokens (subagents included)
-  would cost at API list prices, so heavier models, output and cache writes weigh more. Each
-  session's details show its share too. A guide to what to pause, not a bill.
+- **Usage**: a pill in the top bar; it opens meters of your plan's 5-hour and weekly limits
+  (with clamux's status line, see [Plan limits](#optional-plan-limits-5-hour-and-weekly)) and
+  which sessions used the most over the last 5 hours and 7 days, ranked by what their tokens
+  (subagents included) would cost at API list prices, so heavier models, output and cache writes
+  weigh more. Each session's details show its share too. A guide to what to pause, not a bill.
 - **Getting around**: issue badges open the issue on GitHub, Back (top bar, Alt+←) returns to
   where you were, repos, worktrees and sessions can be arranged by dragging their grip, and
   worktrees and sessions can be archived to declutter the map (each machine's Archived button
@@ -108,6 +109,41 @@ After updating clamux, run `clamux plugin install` again (on each machine) to up
 then `/reload-plugins` in running sessions. The session details show when a session still runs
 an older plugin.
 
+### Optional: plan limits (5-hour and weekly)
+
+Claude Code tells a status line command how much of your plan's 5-hour and weekly limits you
+have used (claude.ai Pro, Max and Ultra plans, from a session's first reply on). clamux comes
+with such a command: its agent writes it to `~/.clamux/statusline.mjs` each time it starts
+(so start clamux once after installing or updating it). To use it, add a
+`statusLine` entry to Claude Code's user settings, `~/.claude/settings.json`, on each machine (next to
+whatever is already in that file). clamux never changes your Claude Code settings itself.
+
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "node ~/.clamux/statusline.mjs"
+  }
+}
+```
+
+New sessions use it. The usage pill in the top bar then shows how much of the 5-hour limit is
+used and opens meters for both limits with their reset times, and Claude Code's status line
+shows the model, how full the context is and both limits (yellow from 75%, red from 90%).
+`~` works on Windows too; write any other path with forward slashes (Git Bash drops
+backslashes). If you moved clamux's folder with `CLAMUX_HOME`, point at the `statusline.mjs` there.
+
+Already have a status line? Keep it, and have it pass its input on to clamux's script with
+`--quiet`, which saves the limits and prints nothing. In a bash status line script, for example:
+
+```bash
+input=$(cat)
+printf '%s' "$input" | node ~/.clamux/statusline.mjs --quiet
+# ... then your own output, from "$input"
+```
+
+`clamux doctor` shows whether it is set up. To stop, remove the `statusLine` entry.
+
 ## More machines
 
 On the hub PC, restart with `clamux hub --lan` (allow Node through the firewall), then run
@@ -149,6 +185,7 @@ attention queue · `n` new session · `[` toggle the side panel · `Esc` close.
 | permission prompts, turn ends, clean exits | plugin hooks → `127.0.0.1:7371` |
 | repos, worktrees, branches, dirty / ahead / behind | `git` |
 | issues, PRs | GitHub's GraphQL API, signed in with your `gh` login (gh only hands over the token) |
+| plan limits (5-hour, weekly) | what Claude Code passes to clamux's status line, if you add it (`~/.clamux/statusline.mjs` → `~/.clamux/plan-limits.json`) |
 | your labels, issue links, "seen", links between sessions, settings | `~/.clamux/hub.json` |
 
 Everything is read-only towards Claude Code. Transcript and registry formats are internal to

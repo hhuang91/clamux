@@ -103,3 +103,19 @@ describe('hub', () => {
     hub.stop();
   });
 });
+
+describe('plan limits', () => {
+  it('keeps the plan limits an agent reports on its machine, and only usable ones', () => {
+    const hub = makeHub();
+    connect(hub, 'm2', 'lab');
+    const limits = { fiveHour: { usedPct: 42, resetsAt: 2_000_000 }, sevenDay: { usedPct: 18 }, at: 1_000_000 };
+    hub.onAgentEvent('m2', { type: 'machine', patch: { limits, statusLine: 'clamux', statusLineScript: '/home/me/.clamux/statusline.mjs' } });
+    expect(hub.machines.get('m2')).toMatchObject({ limits, statusLine: 'clamux', statusLineScript: '/home/me/.clamux/statusline.mjs' });
+    // a broken report changes nothing
+    hub.onAgentEvent('m2', { type: 'machine', patch: { limits: { at: 'soon' }, statusLine: 'maybe' } } as never);
+    expect(hub.machines.get('m2')).toMatchObject({ limits, statusLine: 'clamux' });
+    // and an unknown machine is ignored
+    hub.onAgentEvent('nope', { type: 'machine', patch: { limits } });
+    expect(hub.machines.has('nope')).toBe(false);
+  });
+});

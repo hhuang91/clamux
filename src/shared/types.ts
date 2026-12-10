@@ -38,7 +38,31 @@ export interface MachineInfo {
   capabilities: MachineCapabilities;
   /** Port of the agent's localhost hook receiver. */
   hookPort?: number;
+  /** The plan's usage limits, as clamux's status line last saved them on this machine. */
+  limits?: PlanLimits;
+  /** clamux's status line script on this machine (~/.clamux/statusline.mjs). */
+  statusLineScript?: string;
+  /** Whether Claude Code's user settings run it. */
+  statusLine?: StatusLineSetup;
 }
+
+/** One usage window of a claude.ai plan (Pro, Max, Ultra), as Claude Code's status line reports it. */
+export interface PlanWindow {
+  /** Share of the window's limit used, 0-100. */
+  usedPct: number;
+  /** When the window resets (ms since epoch). */
+  resetsAt?: number;
+}
+
+/** The plan's 5-hour and weekly limits (either may be absent), and when a session reported them. */
+export interface PlanLimits {
+  fiveHour?: PlanWindow;
+  sevenDay?: PlanWindow;
+  at: number;
+}
+
+/** clamux's status line in Claude Code's user settings: set up, another command there, or none. */
+export type StatusLineSetup = 'clamux' | 'other' | 'none';
 
 export interface Machine extends MachineInfo {
   online: boolean;

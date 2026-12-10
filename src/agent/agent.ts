@@ -7,7 +7,7 @@ import { EventEmitter } from 'node:events';
 import { existsSync, statSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentDelta, AgentEntities, AgentEvent, BranchList, PeerInfo } from '../shared/protocol.js';
+import type { AgentDelta, AgentEntities, AgentEvent, BranchList, MachinePatch, PeerInfo } from '../shared/protocol.js';
 import type { MachineInfo, RepoInfo, SessionActivity, SessionInfo, SessionPlugin, SessionPresence, SessionUsage, WorktreeInfo } from '../shared/types.js';
 import { baseName, relativeInside } from '../shared/paths.js';
 import type { ClamuxConfig } from '../util/config.js';
@@ -20,6 +20,7 @@ import { HookIngest, type HookEnvelope } from './hooks.js';
 import { assertUuid, Launcher, logLaunch, sanitizeEffort, sanitizeModel, sanitizeName, writePromptFile } from './launcher.js';
 import { Mailbox } from './mailbox.js';
 import { previewFile } from './artifacts.js';
+import { installStatusLine, LIMITS_FILE, readPlanLimits, statusLineSetup } from './planLimits.js';
 import { bundledPluginVersion, readPluginInstall, type PluginInstall } from './pluginState.js';
 import { SessionRegistry } from './registry.js';
 import { TranscriptIndex } from './transcripts.js';
@@ -92,6 +93,9 @@ export class Agent extends EventEmitter {
   private dirtyAll = true;
   private flushTimer: NodeJS.Timeout | undefined;
   private timers: NodeJS.Timeout[] = [];
+  /** plan-limits.json, which clamux's status line writes, and when it last changed */
+  private limitsFile = '';
+  private limitsMtime = 0;
   private started = false;
   private pluginInstall: PluginInstall = { installed: false, enabled: false };
 
@@ -155,6 +159,10 @@ export class Agent extends EventEmitter {
     });
 
     this.pluginInstall = readPluginInstall(this.opts.claudeDir);
+    // plan limits: the status line script in clamux's folder (kept current), and what it saved
+    this.machine.statusLineScript = installStatusLine(clamuxHome());
+    this.limitsFile = path.join(clamuxHome(), LIMITS_FILE);
+    this.checkLimits(true);
     await this.hooks.replaySpool();
     await Promise.all([this.registry.start(), this.transcripts.start()]);
     for (const e of this.registry.entries.values()) if (e.alive) this.seenLive.add(e.sessionId);
@@ -165,6 +173,7 @@ export class Agent extends EventEmitter {
     this.flush();
     this.timers.push(setInterval(() => this.markAll(), 10_000));
     this.timers.push(setInterval(() => this.checkPlugin(), 30_000));
+    this.timers.push(setInterval(() => this.checkLimits(), 10_000));
     // usage reads whole transcripts the first time: in the background, then refresh the sessions
     void this.usage.start().then(() => this.markAll(), (err) => log.warn('usage scan failed', err));
     void this.repos.refreshStatusesNow();
@@ -541,6 +550,24 @@ export class Agent extends EventEmitter {
     mem[sessionId] = { v: v ?? prev?.v, at: Date.now() };
     this.memory.save();
     this.markDirty([sessionId]);
+  }
+
+  /**
+   * Plan limits saved by clamux's status line, and whether Claude Code's settings run it (the user
+   * may add it at any time): to the hub when they change. `first`: also the script's path.
+   */
+  private checkLimits(first = false): void {
+    if (!this.limitsFile) return;
+    const patch: MachinePatch = first ? { statusLineScript: this.machine.statusLineScript } : {};
+    const setup = statusLineSetup(this.opts.claudeDir, this.machine.statusLineScript);
+    if (first || setup !== this.machine.statusLine) patch.statusLine = this.machine.statusLine = setup;
+    const st = statSync(this.limitsFile, { throwIfNoEntry: false });
+    if (st && st.mtimeMs !== this.limitsMtime) {
+      this.limitsMtime = st.mtimeMs;
+      const limits = readPlanLimits(this.limitsFile);
+      if (limits && limits.at !== this.machine.limits?.at) patch.limits = this.machine.limits = limits;
+    }
+    if (Object.keys(patch).length) this.emit('event', { type: 'machine', patch } satisfies AgentEvent);
   }
 
   /** Re-read whether the plugin is installed / enabled (the user may install it at any time). */
