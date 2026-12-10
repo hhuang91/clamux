@@ -768,7 +768,7 @@ export class Hub extends EventEmitter {
       case 'session.resume': {
         const s = this.session(p.key);
         const v = this.views.get(s.key);
-        const r = await this.agentFor(s.machineId).call('session.resume', { sessionId: s.sessionId, title: v?.meta.label ?? s.agentName ?? s.aiTitle, force: !!p.force, model: p.model, effort: p.effort });
+        const r = await this.agentFor(s.machineId).call('session.resume', { sessionId: s.sessionId, title: v?.meta.label ?? s.agentName ?? s.aiTitle, force: !!p.force, model: p.model, effort: p.effort, remoteControl: p.remoteControl === true });
         this.setMeta(s.key, { ackAt: Date.now(), dismissedAt: undefined });
         return r;
       }
@@ -952,7 +952,7 @@ export class Hub extends EventEmitter {
     for (const [k, v] of Object.entries(pending)) if (Date.now() - v.createdAt > 86_400_000) delete pending[k]; // starts that never showed up
     pending[key] = { meta, createdAt: Date.now() };
     this.store.save();
-    await agent.call('session.start', { cwd, sessionId, name: p.name, prompt: p.prompt, title: p.label ?? p.name, model: p.model, effort: p.effort });
+    await agent.call('session.start', { cwd, sessionId, name: p.name, prompt: p.prompt, title: p.label ?? p.name, model: p.model, effort: p.effort, remoteControl: p.remoteControl === true });
     return { ok: true, key, cwd };
   }
 

@@ -69,6 +69,12 @@ describe('launcher helpers', () => {
     expect(sanitizeEffort('max')).toBe('max');
     expect(sanitizeEffort('ultra')).toBeUndefined();
   });
+  it('turns Remote Control on first, so its optional name never takes the prompt', () => {
+    expect(humanCommand('win32', 'C:\\w', { resume: S, remoteControl: true, model: 'opus' })).toBe(`cd "C:\\\\w"; claude --remote-control --resume '${S}' --model 'opus'`);
+    // a new session: named after the session, then the rest as before
+    expect(humanCommand('linux', '/w', { sessionId: S, name: "web it's", remoteControl: true })).toBe(`cd '/w' && claude --remote-control 'web it'\\''s' --session-id '${S}' --name 'web it'\\''s'`);
+    expect(humanCommand('linux', '/w', { resume: S, remoteControl: false })).toBe(`cd '/w' && claude --resume '${S}'`);
+  });
 });
 
 describe('mailbox', () => {

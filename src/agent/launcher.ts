@@ -63,6 +63,8 @@ export interface ClaudeCommand {
   effort?: string;
   /** file holding the first prompt */
   promptFile?: string;
+  /** claude --remote-control: the session can also be used from claude.ai and the Claude app */
+  remoteControl?: boolean;
 }
 
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
@@ -78,6 +80,9 @@ export function sanitizeEffort(v: unknown): string | undefined {
 
 function claudeArgsPs(c: ClaudeCommand, legacyPs: boolean): string {
   const parts = ['claude'];
+  // --remote-control takes an optional name, which must not swallow the prompt: it goes first,
+  // named after the session, and is otherwise followed by --resume / --session-id
+  if (c.remoteControl) parts.push('--remote-control', ...(c.name ? [psQuote(c.name)] : []));
   if (c.resume) parts.push('--resume', psQuote(c.resume));
   if (c.sessionId) parts.push('--session-id', psQuote(c.sessionId));
   if (c.name) parts.push('--name', psQuote(c.name));
@@ -92,6 +97,7 @@ function claudeArgsPs(c: ClaudeCommand, legacyPs: boolean): string {
 
 function claudeArgsSh(c: ClaudeCommand): string {
   const parts = ['claude'];
+  if (c.remoteControl) parts.push('--remote-control', ...(c.name ? [shQuote(c.name)] : []));
   if (c.resume) parts.push('--resume', shQuote(c.resume));
   if (c.sessionId) parts.push('--session-id', shQuote(c.sessionId));
   if (c.name) parts.push('--name', shQuote(c.name));

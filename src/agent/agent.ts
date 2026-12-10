@@ -617,7 +617,7 @@ export class Agent extends EventEmitter {
         const candidates = [typeof p.cwd === 'string' && p.cwd ? this.knownDir(p.cwd) : undefined, s?.cwd, s?.originCwd, wt?.path];
         const cwd = candidates.find((d) => !!d && existsSync(d)) ?? os.homedir();
         const title = String(p.title ?? s?.agentName ?? s?.aiTitle ?? baseName(cwd));
-        const cmd = await this.launcher.open(cwd, `↻ ${title}`, { resume: id, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort) });
+        const cmd = await this.launcher.open(cwd, `↻ ${title}`, { resume: id, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort), remoteControl: p.remoteControl === true });
         logLaunch('resume', cmd);
         if (this.memory.data.forgotten[id]) delete this.memory.data.forgotten[id];
         return { ok: true, cwd };
@@ -629,7 +629,7 @@ export class Agent extends EventEmitter {
         const prompt = typeof p.prompt === 'string' && p.prompt.trim() ? p.prompt : undefined;
         const promptFile = prompt ? writePromptFile(id, this.launcher.preparePrompt(prompt)) : undefined;
         const name = sanitizeName(typeof p.name === 'string' ? p.name : undefined);
-        const cmd = await this.launcher.open(cwd, String(p.title ?? name ?? baseName(cwd)), { sessionId: id, name, promptFile, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort) });
+        const cmd = await this.launcher.open(cwd, String(p.title ?? name ?? baseName(cwd)), { sessionId: id, name, promptFile, model: sanitizeModel(p.model), effort: sanitizeEffort(p.effort), remoteControl: p.remoteControl === true });
         logLaunch('new session', cmd);
         return { ok: true, sessionId: id, key: `${this.machine.id}|${id}` };
       }

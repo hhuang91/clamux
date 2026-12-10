@@ -5,7 +5,7 @@
  */
 import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { AlertTriangle, Bot, ChevronDown, ChevronRight, ChevronUp, ListChecks, Loader2, PanelRight, Send, Sparkles, SquareTerminal, User, Wrench, X } from 'lucide-react';
+import { AlertTriangle, Bot, ChevronDown, ChevronRight, ChevronUp, ExternalLink, ListChecks, Loader2, PanelRight, Send, Sparkles, SquareTerminal, User, Wrench, X } from 'lucide-react';
 import type { ConversationItem } from '@shared/protocol';
 import type { ClamuxMessage, SessionView } from '@shared/types';
 import { api } from '../api';
@@ -366,6 +366,17 @@ function ChatPanel({ s }: { s: SessionView }) {
             </div>
           </div>
           <span className="spacer" />
+          {s.remote?.url && (
+            <a
+              className="btn small ghost"
+              href={s.remote.url}
+              target="_blank"
+              rel="noreferrer"
+              title="Remote Control: this session on claude.ai. What you type there counts like typing in its terminal, so actions auto mode holds back from dashboard messages (commit, push) go through."
+            >
+              <ExternalLink size={13} /> claude.ai
+            </a>
+          )}
           <button className="icon-btn" title="Open a terminal in its folder" onClick={() => void api.terminal(s.key)} disabled={!online}>
             <SquareTerminal size={16} />
           </button>

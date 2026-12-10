@@ -39,15 +39,21 @@ You keep using `claude` in your terminals exactly as before. clamux watches them
   one line, files and plans it shared, messages from you and other sessions). What you type
   reaches the session as a clamux message, waking it if it is idle (needs the plugin). A
   message still in the queue can be cancelled, unsent text is kept per session, and the window
-  says why a session is not listening and what fixes it.
+  says why a session is not listening and what fixes it. Claude Code treats a clamux message as
+  a note, not as you typing, so in auto mode a session holds back on actions such as push until
+  you confirm where you type: its terminal, or, for a session with Remote Control, its page on
+  claude.ai (the chat links to it), which counts the same.
 - **Artifacts**: files Claude sends you, documents and images it writes, pages it publishes on
   claude.ai and plans it proposes are collected per session, with thumbnails, a preview in the
   browser (images, Markdown, text), and **Open** with the default app on the machine the file
   is on. They also appear in the chat at the point where they were made.
 - **Actions**: open a terminal in the session's folder, resume a session in the right folder,
   start a session (in a new worktree for an issue, or in an existing worktree on its branch, a
-  new branch or another one; with the model and effort you pick; named so other sessions can
-  find it), open the folder, open in VS Code. A branch checked out in another worktree is
+  new branch or another one; with the model and effort you pick, and Remote Control if you want
+  it; named so other sessions can find it), open the folder, open in VS Code. Resume with… picks
+  the same. For Remote Control on every session, turn on **Enable Remote Control for all
+  sessions** in Claude Code's `/config`; a session already running turns it on with
+  `/remote-control`. A branch checked out in another worktree is
   refused up front, with the reason.
 - **Usage**: a pill in the top bar; it opens meters of your plan's 5-hour and weekly limits
   (with clamux's status line, see [Plan limits](#optional-plan-limits-5-hour-and-weekly)) and

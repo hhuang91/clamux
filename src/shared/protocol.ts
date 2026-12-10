@@ -79,8 +79,8 @@ export type HubToAgent = HubWelcome | HubReject | RpcCall;
 /** Methods the hub can call on an agent. */
 export interface AgentMethods {
   'terminal.open': { cwd: string; title?: string };
-  'session.resume': { sessionId: string; cwd?: string; title?: string; model?: string; effort?: string };
-  'session.start': { cwd: string; sessionId: string; name?: string; prompt?: string; title?: string; model?: string; effort?: string };
+  'session.resume': { sessionId: string; cwd?: string; title?: string; model?: string; effort?: string; remoteControl?: boolean };
+  'session.start': { cwd: string; sessionId: string; name?: string; prompt?: string; title?: string; model?: string; effort?: string; remoteControl?: boolean };
   'folder.open': { path: string };
   'editor.open': { path: string };
   'worktree.create': { repoId: string; path: string; branch: string; base?: string; createBranch: boolean };

@@ -27,9 +27,9 @@ function inferPathTemplate(wts: WorktreeInfo[], mainPath: string | undefined): s
   return joinPath(dirName(mainPath), `${baseName(mainPath)}-worktrees`, '{name}');
 }
 
-function lastLaunch(): { model?: string; effort?: string } {
+function lastLaunch(): { model?: string; effort?: string; remoteControl?: boolean } {
   try {
-    return JSON.parse(localStorage.getItem('clamux.launch') ?? '{}') as { model?: string; effort?: string };
+    return JSON.parse(localStorage.getItem('clamux.launch') ?? '{}') as { model?: string; effort?: string; remoteControl?: boolean };
   } catch {
     return {};
   }
@@ -72,9 +72,10 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
   const [branch, setBranch] = useState('');
   const [path, setPath] = useState('');
   const [name, setName] = useState('');
-  // model and effort start from what was picked last time
+  // model, effort and Remote Control start from what was picked last time
   const [model, setModel] = useState(() => lastLaunch().model ?? '');
   const [effort, setEffort] = useState(() => lastLaunch().effort ?? '');
+  const [remote, setRemote] = useState(() => !!lastLaunch().remoteControl);
   const [prompt, setPrompt] = useState('');
   const [base, setBase] = useState('');
   const [touched, setTouched] = useState<Record<string, boolean>>({});
@@ -158,9 +159,9 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
 
   const submit = async () => {
     if (!machineId) return;
-    const p: StartParams = { machineId, name: name.trim() || undefined, prompt: prompt.trim() || undefined, issue: issueNum && repoId ? { repoId, number: issueNum } : undefined, model: model.trim() || undefined, effort: effort || undefined };
+    const p: StartParams = { machineId, name: name.trim() || undefined, prompt: prompt.trim() || undefined, issue: issueNum && repoId ? { repoId, number: issueNum } : undefined, model: model.trim() || undefined, effort: effort || undefined, remoteControl: remote || undefined };
     if (p.model && !MODEL_RE.test(p.model)) return toast({ level: 'error', title: 'That does not look like a model name', body: 'Use an alias such as opus or sonnet, or a full model name.' });
-    localStorage.setItem('clamux.launch', JSON.stringify({ model: p.model, effort: p.effort }));
+    localStorage.setItem('clamux.launch', JSON.stringify({ model: p.model, effort: p.effort, remoteControl: p.remoteControl }));
     if (mode === 'existing') {
       if (!wt) return toast({ level: 'error', title: 'Pick a worktree' });
       p.cwd = cwdPreview;
@@ -384,7 +385,7 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
       <Field label="Session name (optional)" hint="Shown everywhere, including to other sessions (claude --name).">
         <input className="input" value={name} onChange={(e) => (touch('name'), setName(e.target.value))} placeholder="e.g. #42 login fix" />
       </Field>
-      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} />
+      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} remote={remote} onRemote={setRemote} />
       <Field label="First prompt (optional)">
         <textarea className="textarea" value={prompt} onChange={(e) => (touch('prompt'), setPrompt(e.target.value))} placeholder="What should Claude do? Leave empty to just open the session." />
       </Field>
@@ -682,29 +683,35 @@ export function SettingsDialog() {
 /** A model alias or name that is safe to pass to claude --model. */
 const MODEL_RE = /^[A-Za-z0-9][\w.-]{0,63}(\[\w{1,8}\])?$/;
 
-/** Model and effort for claude --model / --effort (empty: Claude Code's defaults). */
-function LaunchOptions({ model, effort, onModel, onEffort, lastModel }: { model: string; effort: string; onModel: (v: string) => void; onEffort: (v: string) => void; lastModel?: string }) {
+/** Model and effort for claude --model / --effort (empty: Claude Code's defaults), and Remote Control. */
+function LaunchOptions(p: { model: string; effort: string; onModel: (v: string) => void; onEffort: (v: string) => void; lastModel?: string; remote: boolean; onRemote: (v: boolean) => void }) {
+  const { model, effort, onModel, onEffort, lastModel, remote, onRemote } = p;
   return (
-    <div className="field-row">
-      <Field label="Model" hint={`An alias (opus, sonnet, fable, haiku) or a full model name. Empty: Claude Code's default${lastModel ? `; it last used ${lastModel}` : ''}.`}>
-        <input className="input mono" list="model-options" value={model} onChange={(e) => onModel(e.target.value)} placeholder="default" />
-        <datalist id="model-options">
-          {['opus', 'sonnet', 'fable', 'haiku'].map((m) => (
-            <option key={m} value={m} />
-          ))}
-        </datalist>
-      </Field>
-      <Field label="Effort">
-        <select className="select" value={effort} onChange={(e) => onEffort(e.target.value)}>
-          <option value="">Default</option>
-          {['low', 'medium', 'high', 'xhigh', 'max'].map((x) => (
-            <option key={x} value={x}>
-              {x}
-            </option>
-          ))}
-        </select>
-      </Field>
-    </div>
+    <>
+      <div className="field-row">
+        <Field label="Model" hint={`An alias (opus, sonnet, fable, haiku) or a full model name. Empty: Claude Code's default${lastModel ? `; it last used ${lastModel}` : ''}.`}>
+          <input className="input mono" list="model-options" value={model} onChange={(e) => onModel(e.target.value)} placeholder="default" />
+          <datalist id="model-options">
+            {['opus', 'sonnet', 'fable', 'haiku'].map((m) => (
+              <option key={m} value={m} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="Effort">
+          <select className="select" value={effort} onChange={(e) => onEffort(e.target.value)}>
+            <option value="">Default</option>
+            {['low', 'medium', 'high', 'xhigh', 'max'].map((x) => (
+              <option key={x} value={x}>
+                {x}
+              </option>
+            ))}
+          </select>
+        </Field>
+      </div>
+      <label className="row" title="claude --remote-control. Needs a claude.ai plan (Pro, Max, Ultra, Team or Enterprise). What you type there counts like typing in its terminal.">
+        <Toggle on={remote} onChange={onRemote} /> Remote Control: also continue it from claude.ai or the Claude app
+      </label>
+    </>
   );
 }
 
@@ -713,13 +720,15 @@ function ResumeDialog({ sessionKey }: { sessionKey: string }) {
   const machine = useStore((st) => (s ? st.machines[s.machineId] : undefined));
   const [model, setModel] = useState('');
   const [effort, setEffort] = useState('');
+  // on when it had Remote Control (resuming reconnects it anyway), else as last time
+  const [remote, setRemote] = useState(() => !!s?.remote?.url || !!lastLaunch().remoteControl);
   const [busy, setBusy] = useState(false);
   if (!s) return null;
   const submit = async () => {
     const m = model.trim();
     if (m && !MODEL_RE.test(m)) return toast({ level: 'error', title: 'That does not look like a model name', body: 'Use an alias such as opus or sonnet, or a full model name.' });
     setBusy(true);
-    const r = await api.resume(s.key, { model: m || undefined, effort: effort || undefined });
+    const r = await api.resume(s.key, { model: m || undefined, effort: effort || undefined, remoteControl: remote || undefined });
     setBusy(false);
     if (r) ui.close();
   };
@@ -745,7 +754,7 @@ function ResumeDialog({ sessionKey }: { sessionKey: string }) {
       <p className="hint" style={{ marginTop: 0 }}>
         <b>{titleOf(s)}</b> on {machine?.label ?? 'its machine'}: the conversation continues in a new terminal (claude --resume) with the model and effort you pick here.
       </p>
-      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} lastModel={s.model} />
+      <LaunchOptions model={model} effort={effort} onModel={setModel} onEffort={setEffort} lastModel={s.model} remote={remote} onRemote={setRemote} />
     </Modal>
   );
 }

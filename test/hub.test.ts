@@ -119,3 +119,18 @@ describe('plan limits', () => {
     expect(hub.machines.has('nope')).toBe(false);
   });
 });
+
+describe('resume with Remote Control', () => {
+  it('passes Remote Control on to the agent only when asked', async () => {
+    const hub = makeHub();
+    const calls: { method: string; params: unknown }[] = [];
+    connect(hub, 'm2', 'lab', calls);
+    const id = 'cccc3333-0000-0000-0000-000000000000';
+    hub.onSnapshot('m2', { repos: [repo('m2')], worktrees: [wt('m2')], sessions: [session('m2', id, { presence: 'ended' })] });
+    await hub.handleUiCall('session.resume', { key: `m2|${id}`, remoteControl: true, model: 'opus' });
+    await hub.handleUiCall('session.resume', { key: `m2|${id}`, remoteControl: 'yes' });
+    const resumes = calls.filter((c) => c.method === 'session.resume').map((c) => c.params as { remoteControl?: boolean; model?: string });
+    expect(resumes.map((r) => r.remoteControl)).toEqual([true, false]);
+    expect(resumes[0]!.model).toBe('opus');
+  });
+});
