@@ -239,8 +239,10 @@ own `ssh`, with your keys and `~/.ssh/config`.
    `you@other-machine`, `you@other-machine:2222`, or a `Host` alias from `~/.ssh/config`, the
    easiest place for a port, user or key file. Leave it empty to go back to opening there.
 
-From then on, Show opens that machine's background sessions in a terminal on the hub PC. The hub
-PC needs an ssh client: built into Windows 10 and 11 (Settings → Optional features → OpenSSH
+From then on, Show opens that machine's background sessions in a terminal on the hub PC, and
+Terminal here and a worktree's terminal button open a terminal here too, logged in to that
+machine in that folder (on Windows, PowerShell 7 if it is installed there). The hub PC needs an
+ssh client: built into Windows 10 and 11 (Settings → Optional features → OpenSSH
 Client if it is missing), macOS and Linux. Close, messages and everything else keep going through
 the clamux helper on that machine and need no ssh.
 

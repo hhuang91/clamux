@@ -46,6 +46,8 @@ export interface MachineInfo {
   statusLine?: StatusLineSetup;
   /** Where its agent found claude (for ssh from the hub PC: no login shell needed). */
   claudePath?: string;
+  /** Windows: PowerShell 7 is installed (a terminal over ssh starts it rather than Windows PowerShell). */
+  pwsh?: boolean;
 }
 
 /** One usage window of a claude.ai plan (Pro, Max, Ultra), as Claude Code's status line reports it. */

@@ -68,3 +68,21 @@ export function sshAttachCommand(bgId: string, platform?: string, claudePath?: s
   if (platform === 'win32') return `${plain ?? 'claude'} attach ${id}`;
   return plain ? `${plain} attach ${id}` : `exec $SHELL -lic 'claude attach ${id}'`;
 }
+
+/**
+ * What ssh runs on the other machine for a shell in one of its folders: a login shell on macOS /
+ * Linux; on Windows PowerShell 7 if it has it, else Windows PowerShell, started so it works whether
+ * its ssh server runs commands in cmd or in PowerShell. A Windows folder name with % (cmd expands
+ * it even in quotes) or " is refused.
+ */
+export function sshShellCommand(cwd: string, platform?: string, pwsh?: boolean): string {
+  if (!cwd.trim() || /[\r\n\0]/.test(cwd)) throw new Error('no folder to open');
+  if (platform === 'win32') {
+    if (/["%]/.test(cwd)) throw new Error(`this folder name cannot be passed over ssh: ${cwd}`);
+    // no trailing backslash (it would escape the closing quote); a drive root stays a folder
+    let dir = cwd.replace(/\\+$/, '');
+    if (/^[A-Za-z]:$/.test(dir)) dir += '\\.';
+    return pwsh ? `pwsh -NoLogo -WorkingDirectory "${dir}"` : `powershell -NoLogo -NoExit -Command "Set-Location -LiteralPath '${dir.replace(/'/g, "''")}'"`;
+  }
+  return `cd '${cwd.replace(/'/g, `'\\''`)}' && exec $SHELL -l`;
+}

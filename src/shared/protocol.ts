@@ -87,6 +87,8 @@ export interface AgentMethods {
   'session.close': { sessionId: string };
   /** on the hub PC: a terminal that opens another machine's background session over ssh */
   'ssh.attach': { target: string; bgId: string; platform?: string; claudePath?: string; title?: string };
+  /** on the hub PC: a terminal in a folder of another machine, over ssh */
+  'ssh.shell': { target: string; cwd: string; platform?: string; pwsh?: boolean; title?: string };
   'folder.open': { path: string };
   'editor.open': { path: string };
   'worktree.create': { repoId: string; path: string; branch: string; base?: string; createBranch: boolean };

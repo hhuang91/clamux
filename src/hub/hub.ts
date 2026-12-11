@@ -765,7 +765,7 @@ export class Hub extends EventEmitter {
         const s = this.session(p.key);
         const wt = s.worktreeId ? this.worktrees.get(s.worktreeId) : undefined;
         const cwd = s.cwdExists ? s.cwd : (wt?.exists ? wt.path : s.cwd);
-        return this.agentFor(s.machineId).call('terminal.open', { cwd, title: this.views.get(s.key)?.handle });
+        return this.openTerminal(s.machineId, cwd, this.views.get(s.key)?.handle);
       }
       case 'session.resume': {
         const s = this.session(p.key);
@@ -823,7 +823,7 @@ export class Hub extends EventEmitter {
         const wt = this.worktrees.get(String(p.worktreeId));
         if (!wt) throw new Error('unknown worktree');
         const cwd = p.subpath ? joinPath(wt.path, String(p.subpath)) : wt.path;
-        return this.agentFor(wt.machineId).call('terminal.open', { cwd, title: wt.branch ?? baseName(wt.path) });
+        return this.openTerminal(wt.machineId, cwd, wt.branch ?? baseName(wt.path));
       }
       case 'folder.open':
         return this.agentFor(String(p.machineId)).call('folder.open', { path: p.path });
@@ -945,6 +945,19 @@ export class Hub extends EventEmitter {
       default:
         throw new Error(`unknown method: ${method}`);
     }
+  }
+
+  /**
+   * A terminal in a folder of a machine: on that machine, or, when the hub PC reaches it with ssh,
+   * here, logged in there and in that folder.
+   */
+  private openTerminal(machineId: string, cwd: string, title?: string): Promise<unknown> {
+    const ssh = this.store.data.machines[machineId]?.ssh;
+    if (ssh && machineId !== this.opts.machineId && this.agents.has(this.opts.machineId)) {
+      const m = this.machines.get(machineId);
+      return this.agentFor(this.opts.machineId).call('ssh.shell', { target: ssh, cwd, platform: m?.platform, pwsh: m?.pwsh, title });
+    }
+    return this.agentFor(machineId).call('terminal.open', { cwd, title });
   }
 
   private async startSession(p: Record<string, any>): Promise<unknown> {

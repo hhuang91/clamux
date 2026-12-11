@@ -22,7 +22,7 @@ import { Mailbox } from './mailbox.js';
 import { previewFile } from './artifacts.js';
 import { installStatusLine, LIMITS_FILE, readPlanLimits, statusLineSetup } from './planLimits.js';
 import { bundledPluginVersion, readPluginInstall, type PluginInstall } from './pluginState.js';
-import { isBgId, lastLine, notTrusted, parseBackgrounded, sshAttachCommand, startupQuestion } from './background.js';
+import { isBgId, lastLine, notTrusted, parseBackgrounded, sshAttachCommand, sshShellCommand, startupQuestion } from './background.js';
 import { sshTarget } from '../shared/ssh.js';
 import { SessionRegistry, type RegistryEntry } from './registry.js';
 import { TranscriptIndex } from './transcripts.js';
@@ -124,6 +124,7 @@ export class Agent extends EventEmitter {
       agentVersion: VERSION,
       hookPort: opts.config.agent.port,
       claudePath: which('claude') ?? undefined,
+      pwsh: process.platform === 'win32' ? !!which('pwsh') : undefined,
       capabilities: {
         git: !!which('git'),
         gh: !!which('gh'),
@@ -570,6 +571,14 @@ export class Agent extends EventEmitter {
     this.markDirty([sessionId]);
   }
 
+  /** A valid ssh target, on a PC that has ssh. */
+  private sshFrom(raw: unknown): string {
+    const target = sshTarget(raw);
+    if (!target) throw new Error('not an ssh target: use an alias from ~/.ssh/config, user@host or user@host:port');
+    if (!which('ssh')) throw new Error('ssh is not installed on this PC (Windows: Settings → Optional features → OpenSSH Client)');
+    return target;
+  }
+
   /** A background session by id, with its short id; `notBg` is the error for any other session. */
   private bgSession(raw: unknown, notBg: string): { id: string; s?: SessionInfo; bgId: string } {
     const id = String(raw);
@@ -783,12 +792,17 @@ export class Agent extends EventEmitter {
       }
       case 'ssh.attach': {
         // the hub PC showing a background session of another machine: a terminal here, ssh to there
-        const target = sshTarget(p.target);
-        if (!target) throw new Error('not an ssh target: use an alias from ~/.ssh/config, user@host or user@host:port');
+        const target = this.sshFrom(p.target);
         if (!isBgId(p.bgId)) throw new Error('not a background session id');
-        if (!which('ssh')) throw new Error('ssh is not installed on this PC (Windows: Settings → Optional features → OpenSSH Client)');
         const remote = sshAttachCommand(p.bgId, typeof p.platform === 'string' ? p.platform : undefined, typeof p.claudePath === 'string' ? p.claudePath : undefined);
         logLaunch('show over ssh', await this.launcher.open(os.homedir(), String(p.title ?? target), { ssh: { target, remote } }, { keepOpen: false }));
+        return { ok: true };
+      }
+      case 'ssh.shell': {
+        // the hub PC opening a terminal in a folder of another machine: here, logged in there
+        const target = this.sshFrom(p.target);
+        const remote = sshShellCommand(String(p.cwd ?? ''), typeof p.platform === 'string' ? p.platform : undefined, p.pwsh === true);
+        logLaunch('terminal over ssh', await this.launcher.open(os.homedir(), String(p.title ?? target), { ssh: { target, remote } }, { keepOpen: false }));
         return { ok: true };
       }
       case 'session.close': {

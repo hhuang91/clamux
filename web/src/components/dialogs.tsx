@@ -571,8 +571,8 @@ export function AddMachineDialog() {
         For permission alerts and messaging on that machine too, also run <code>node clamux.mjs plugin install</code> there. {hub.urls.length > 1 ? `This PC's addresses: ${hub.urls.join(', ')}.` : ''}
       </div>
       <div className="hint">
-        <b>Optional: open its sessions on this PC.</b> Show opens a background session in a terminal on the machine it runs on. To get it here instead, let this PC log in
-        to that machine with an ssh key (<code>ssh you@that-machine</code> works without a password), then enter that target under Settings → Machines. Step by step: the
+        <b>Optional: open its sessions and terminals on this PC.</b> Show and the terminal buttons open on the machine a session runs on. To get them here instead, let
+        this PC log in to that machine with an ssh key (<code>ssh you@that-machine</code> works without a password), then enter that target under Settings → Machines. Step by step: the
         README, under More machines.
       </div>
     </Modal>
@@ -648,7 +648,7 @@ export function SettingsDialog() {
                 style={{ width: 200 }}
                 defaultValue={m.ssh ?? ''}
                 placeholder="ssh: you@host or alias"
-                title="How this PC reaches it with ssh (key login, no password): Show then opens its background sessions in a terminal here. Empty: they open on that machine. See More machines in the README."
+                title="How this PC reaches it with ssh (key login, no password): Show and the terminal buttons then open here, logged in to it. Empty: they open on that machine. See More machines in the README."
                 onBlur={(e) => {
                   const v = e.target.value.trim();
                   if (v === (m.ssh ?? '')) return;

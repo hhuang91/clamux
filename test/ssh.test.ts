@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { sshAttachCommand } from '../src/agent/background.js';
+import { sshAttachCommand, sshShellCommand } from '../src/agent/background.js';
 import { humanCommand } from '../src/agent/launcher.js';
 import { Hub, type AgentConn } from '../src/hub/hub.js';
 import { sshTarget } from '../src/shared/ssh.js';
@@ -24,6 +24,17 @@ describe('ssh targets', () => {
     // a path that would need quoting: plain claude instead
     expect(sshAttachCommand('710c661b', 'win32', 'C:\\Program Files\\claude.exe')).toBe('claude attach 710c661b');
     expect(() => sshAttachCommand('710c661b; calc', 'linux')).toThrow();
+  });
+
+  it('opens a shell in a folder over there, in whatever shell its ssh server uses', () => {
+    expect(sshShellCommand("/home/me/it's", 'linux')).toBe(`cd '/home/me/it'\\''s' && exec $SHELL -l`);
+    expect(sshShellCommand('C:\\dev\\my app', 'win32', true)).toBe('pwsh -NoLogo -WorkingDirectory "C:\\dev\\my app"');
+    expect(sshShellCommand("C:\\dev\\bob's\\", 'win32', false)).toBe(`powershell -NoLogo -NoExit -Command "Set-Location -LiteralPath 'C:\\dev\\bob''s'"`);
+    // a drive root: no trailing backslash to escape the closing quote
+    expect(sshShellCommand('D:\\', 'win32', true)).toBe('pwsh -NoLogo -WorkingDirectory "D:\\."');
+    for (const bad of ['C:\\%PATH%', 'C:\\a"b']) expect(() => sshShellCommand(bad, 'win32', true)).toThrow();
+    expect(() => sshShellCommand('', 'linux')).toThrow();
+    expect(() => sshShellCommand('/a\nrm -rf ~', 'linux')).toThrow();
   });
 
   it('quotes both for the local shell', () => {
@@ -80,5 +91,16 @@ describe('Show across machines', () => {
       ['hub', 'ssh.attach'],
     ]);
     expect(calls[1]!.params).toMatchObject({ target: 'me@lab.local', bgId: 'ffff6666', platform: 'linux', claudePath: '/home/me/.local/bin/claude' });
+
+    // Terminal here goes the same way: over ssh from the hub PC once there is a target
+    calls.length = 0;
+    await hub.handleUiCall('session.terminal', { key: s.key });
+    await hub.handleUiCall('machine.update', { machineId: 'lab', ssh: '' });
+    await hub.handleUiCall('session.terminal', { key: s.key });
+    expect(calls.map((c) => [c.on, c.method, c.params.cwd])).toEqual([
+      ['hub', 'ssh.shell', '/home/me/app'],
+      ['lab', 'terminal.open', '/home/me/app'],
+    ]);
+    expect(calls[0]!.params).toMatchObject({ target: 'me@lab.local', platform: 'linux' });
   });
 });
