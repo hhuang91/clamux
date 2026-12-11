@@ -30,6 +30,7 @@ import type {
 import { issueNumbersFromBranch, issueNumbersFromFolder } from '../shared/issues.js';
 import { parsePlanLimits } from '../shared/planLimits.js';
 import { sshTarget } from '../shared/ssh.js';
+import { visibleOnMap } from '../shared/visibility.js';
 import { baseName, joinPath, makeHandle, splitPath } from '../shared/paths.js';
 import { VERSION } from '../util/config.js';
 import { logger } from '../util/log.js';
@@ -411,7 +412,33 @@ export class Hub extends EventEmitter {
         out.push(v);
       }
     }
-    if (out.length) this.queueUpsert('sessions', out);
+    if (out.length) {
+      this.queueUpsert('sessions', out);
+      this.keepShown(out);
+    }
+  }
+
+  /**
+   * Worktrees that get on the map stay there until archived: remember each one a shown session is
+   * in, so it does not go when its last session ends or is archived.
+   */
+  private keepShown(views: SessionView[]): void {
+    const settings = this.store.data.settings;
+    const kept = new Set(settings.keptWorktrees ?? []);
+    const archived = new Set(settings.archivedWorktrees ?? []);
+    const now = Date.now();
+    let added = false;
+    for (const v of views) {
+      if (!v.worktreeId || kept.has(v.worktreeId) || archived.has(v.worktreeId) || !visibleOnMap(v, settings, now)) continue;
+      kept.add(v.worktreeId);
+      added = true;
+    }
+    if (!added) return;
+    // worktrees an online machine no longer has are gone for good
+    const gone = (id: string) => this.agents.has(id.split('|')[0]!) && !this.worktrees.get(id)?.exists;
+    settings.keptWorktrees = [...kept].filter((id) => !gone(id)).slice(-1000);
+    this.store.save();
+    this.queuePatch({ settings });
   }
 
   private applyPending(s: SessionInfo): void {
@@ -889,6 +916,9 @@ export class Hub extends EventEmitter {
         };
         const ids = (v: unknown, max: number) => (Array.isArray(v) ? [...new Set(v.filter((x): x is string => typeof x === 'string' && x.length > 0 && x.length <= 300))].slice(0, max) : []);
         next.archivedWorktrees = 'archivedWorktrees' in patch ? ids(patch.archivedWorktrees, 1000) : cur.archivedWorktrees;
+        // kept by the hub (not settable); a worktree taken out of the archive is on the map for good again
+        const unarchived = (cur.archivedWorktrees ?? []).filter((id) => !next.archivedWorktrees?.includes(id));
+        next.keptWorktrees = cur.keptWorktrees || unarchived.length ? [...new Set([...(cur.keptWorktrees ?? []), ...unarchived])] : undefined;
         // orders merge per list; an empty list removes it
         next.order = { ...cur.order };
         if (patch.order && typeof patch.order === 'object') {

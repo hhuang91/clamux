@@ -439,6 +439,11 @@ export interface HubSettings {
   order?: Record<string, string[]>;
   /** Worktrees archived from the map (they still show while one of their sessions runs). */
   archivedWorktrees?: string[];
+  /**
+   * Worktrees that have been on the map: they stay there, with their earlier sessions, until
+   * archived (or deleted), also once their sessions ended or were archived. Kept by the hub.
+   */
+  keptWorktrees?: string[];
 }
 
 export const DEFAULT_SETTINGS: HubSettings = {

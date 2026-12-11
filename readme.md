@@ -96,7 +96,8 @@ its own and shows:
 - **Getting around**: issue badges open the issue on GitHub, Back (top bar, Alt+←) returns to
   where you were, repos, worktrees and sessions can be arranged by dragging their grip, and
   worktrees and sessions can be archived to declutter the map (each machine's Archived button
-  shows them again; an archived worktree comes back while one of its sessions runs).
+  shows them again; an archived worktree comes back while one of its sessions runs). A worktree
+  that has been on the map stays there, with its earlier sessions, until you archive it.
 - **Session-to-session messaging** (with the plugin): connect two sessions from the UI and
   they get introduced; sessions message each other with `clamux-msg send <handle> "…"`, across
   machines, and idle sessions wake up to read it.

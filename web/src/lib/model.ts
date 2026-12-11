@@ -7,9 +7,9 @@ export function titleOf(s: SessionView): string {
   return s.meta.label || s.agentName || s.aiTitle || s.firstPrompt || s.lastPrompt || s.peerName || 'Untitled session';
 }
 
-export function isHeadless(s: SessionView): boolean {
-  return !!s.entrypoint && /^sdk|headless|print/i.test(s.entrypoint);
-}
+// shared with the hub, which keeps the worktrees that have been on the map
+export { isHeadless, visibleOnMap } from '@shared/visibility';
+import { isHeadless, visibleOnMap } from '@shared/visibility';
 
 export type Tone = 'working' | 'waiting' | 'done' | 'idle' | 'cold' | 'interrupted' | 'ended' | 'offline' | 'unknown';
 
@@ -75,14 +75,6 @@ export function statusOf(s: SessionView, settings: HubSettings, now: number): St
   }
 }
 
-export function visibleOnMap(s: SessionView, settings: HubSettings, now: number): boolean {
-  if (s.meta.hidden) return false;
-  if (settings.hideHeadless && isHeadless(s) && s.presence !== 'live') return false;
-  if (s.meta.pinned) return true;
-  if (s.presence === 'live') return true;
-  if (s.presence === 'interrupted') return !(s.meta.dismissedAt && s.meta.dismissedAt >= (s.endedAt ?? 0));
-  return now - (s.lastActivityAt ?? 0) < settings.recentHours * 3600_000;
-}
 
 // ───────────────────────────── issues ─────────────────────────────
 
@@ -240,6 +232,8 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
   );
   const allSessions = Object.values(st.sessions);
   const archivedWt = new Set(settings.archivedWorktrees ?? []);
+  // worktrees that have been on the map stay, with their earlier sessions, until archived
+  const kept = new Set(settings.keptWorktrees ?? []);
   /** the user's arrangement first (what is not in it keeps its default place after) */
   const ranked = <T,>(list: T[], key: string, idOf: (t: T) => string): T[] => {
     const order = settings.order?.[key];
@@ -284,7 +278,7 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
       let rg = repoMap.get(key);
       if (!rg) repoMap.set(key, (rg = { key, repo, machineId: machine.id, groups: [], hidden: [], live: 0 }));
       const expanded = !!st.expandedRepos[key];
-      if (!b.visible.length && !expanded) continue;
+      if (!b.visible.length && !expanded && !(kept.has(wtId) && wt.exists)) continue;
       const archived = archivedWt.has(wtId);
       // an archived worktree stays off the map, unless one of its sessions is running
       if (archived && !showArchived && !b.visible.some((s) => s.presence === 'live')) continue;
@@ -300,15 +294,20 @@ export function buildLanes(st: Pick<Store, 'machines' | 'repos' | 'worktrees' | 
         archived: archived || undefined,
       });
     }
-    // worktrees without visible sessions: listed when the repo is expanded
+    // worktrees without visible sessions: kept ones stay, the rest are listed when the repo is expanded
     for (const wt of Object.values(st.worktrees)) {
       if (wt.machineId !== machine.id || !wt.exists) continue;
       if (archivedWt.has(wt.id) && !showArchived) continue;
       const key = `${machine.id}|${wt.repoId}`;
-      const rg = repoMap.get(key);
-      if (!rg) continue;
+      let rg = repoMap.get(key);
+      if (!rg) {
+        // a kept worktree with no sessions left anywhere in its repo brings the repo back with it
+        const repo = kept.has(wt.id) ? st.repos[wt.repoId] : undefined;
+        if (!repo) continue;
+        repoMap.set(key, (rg = { key, repo, machineId: machine.id, groups: [], hidden: [], live: 0 }));
+      }
       if (rg.groups.some((g) => g.wt.id === wt.id)) continue;
-      if (st.expandedRepos[key]) {
+      if (st.expandedRepos[key] || kept.has(wt.id)) {
         rg.groups.push({ wt, sessions: [], past: byWt.get(wt.id)?.past ?? [], pr: prForBranch(wt.repoId, wt.branch, st.prs), activeAt: 0, archived: archivedWt.has(wt.id) || undefined });
       } else rg.hidden.push(wt);
     }

@@ -134,3 +134,23 @@ describe('resume with Remote Control', () => {
     expect(resumes[0]!.model).toBe('opus');
   });
 });
+
+describe('worktrees that have been on the map', () => {
+  it('are kept until archived, through settings changes and back out of the archive', async () => {
+    const hub = makeHub();
+    connect(hub, 'm2', 'lab');
+    hub.onSnapshot('m2', { repos: [repo('m2')], worktrees: [wt('m2')], sessions: [session('m2', 'aaaa1111-0000-0000-0000-000000000000')] });
+    const settings = () => (hub as unknown as { store: { data: { settings: { keptWorktrees?: string[] } } } }).store.data.settings;
+    expect(settings().keptWorktrees).toEqual([wt('m2').id]);
+    // another setting changes: they stay
+    await hub.handleUiCall('settings.update', { patch: { recentHours: 12 } });
+    expect(settings().keptWorktrees).toEqual([wt('m2').id]);
+    // archived, then taken out of the archive: still kept
+    await hub.handleUiCall('settings.update', { patch: { archivedWorktrees: [wt('m2').id] } });
+    await hub.handleUiCall('settings.update', { patch: { archivedWorktrees: [] } });
+    expect(settings().keptWorktrees).toEqual([wt('m2').id]);
+    // and the dashboard cannot set them
+    await hub.handleUiCall('settings.update', { patch: { keptWorktrees: [] } });
+    expect(settings().keptWorktrees).toEqual([wt('m2').id]);
+  });
+});

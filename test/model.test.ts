@@ -93,6 +93,23 @@ describe('map arrangement', () => {
     repo = lanes({ archivedWorktrees: ['b'] }, [s('s3', 'b', { activity: 'working' })])[0]!.repos[0]!;
     expect(repo.groups.map((g) => [g.wt.id, !!g.archived])).toEqual([['b', true]]);
   });
+
+  it('keeps a worktree that has been on the map until it is archived', () => {
+    const old = (key: string, wtId: string) => s(key, wtId, { presence: 'ended', activity: 'unknown', lastActivityAt: NOW - 10 * 24 * 3_600_000 });
+    // its only session ended long ago: folded away, unless kept
+    expect(lanes({}, [s('s1', 'a'), old('s2', 'b')])[0]!.repos[0]!.groups.map((g) => g.wt.id)).toEqual(['a']);
+    const repo = lanes({ keptWorktrees: ['b'] }, [s('s1', 'a'), old('s2', 'b')])[0]!.repos[0]!;
+    expect(repo.groups.map((g) => [g.wt.id, g.sessions.length, g.past.length])).toEqual([
+      ['a', 1, 0],
+      ['b', 0, 1],
+    ]);
+    // its session archived: the worktree stays
+    expect(lanes({ keptWorktrees: ['b'] }, [s('s1', 'a'), s('s2', 'b', { meta: { hidden: true } })])[0]!.repos[0]!.groups.map((g) => g.wt.id)).toEqual(['a', 'b']);
+    // no sessions left in the whole repo: the repo comes back with it
+    expect(lanes({ keptWorktrees: ['b'] }, [])[0]!.repos.map((r) => r.groups.map((g) => g.wt.id))).toEqual([['b']]);
+    // archived: gone
+    expect(lanes({ keptWorktrees: ['b'], archivedWorktrees: ['b'] }, [s('s1', 'a'), old('s2', 'b')])[0]!.repos[0]!.groups.map((g) => g.wt.id)).toEqual(['a']);
+  });
 });
 
 describe('pull request of a branch', () => {
