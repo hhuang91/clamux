@@ -1,5 +1,5 @@
 import { useShallow } from 'zustand/react/shallow';
-import { ArrowLeft, CircleDot, History, Moon, Network, PanelLeft, Plus, Search, Settings, Sun } from 'lucide-react';
+import { ArrowLeft, CircleDot, History, Moon, Network, PanelLeft, Plus, Search, Settings, Sun, SunMoon } from 'lucide-react';
 import { api } from '../api';
 import { useStore, ui, type View } from '../store';
 import type { Attention } from '../lib/model';
@@ -80,12 +80,27 @@ export function TopBar({ attention, theme }: { attention: Record<Attention, Sess
         <StatusDot tone={connected ? 'done' : 'waiting'} />
         {connected ? '' : 'offline'}
       </span>
-      <button className="icon-btn" title="Light / dark" onClick={() => void api.settings({ theme: theme === 'dark' ? 'light' : 'dark' })}>
-        {theme === 'dark' ? <Sun size={16} /> : <Moon size={16} />}
-      </button>
+      <ThemeButton shown={theme} />
       <button className="icon-btn" title="Settings" onClick={() => ui.open({ kind: 'settings' })}>
         <Settings size={16} />
       </button>
     </header>
+  );
+}
+
+const NEXT_THEME = { system: 'light', light: 'dark', dark: 'system' } as const;
+
+/**
+ * The theme setting, shown as it is (system, light or dark: not what a click would do), and a
+ * click moves to the next one, back to following the system too. `shown`: what is on screen now.
+ */
+function ThemeButton({ shown }: { shown: 'light' | 'dark' }) {
+  const pref = useStore((s) => s.settings.theme);
+  const next = NEXT_THEME[pref] ?? 'system';
+  const now = pref === 'system' ? `follows the system (${shown} now)` : pref;
+  return (
+    <button className="icon-btn" title={`Theme: ${now}. Click for ${next === 'system' ? 'the system theme' : next}`} onClick={() => void api.settings({ theme: next })}>
+      {pref === 'system' ? <SunMoon size={16} /> : pref === 'light' ? <Sun size={16} /> : <Moon size={16} />}
+    </button>
   );
 }
