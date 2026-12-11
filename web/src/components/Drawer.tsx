@@ -40,6 +40,7 @@ import { ui, useStore } from '../store';
 import { CacheRing, CopyButton, GitHubMark, PrChip, StatusDot, TimeAgo } from './ui';
 import { ArtifactsSection } from './Artifacts';
 import { senderName } from './Chat';
+import { onLookingChange, userLooking } from '../lib/looking';
 import { money, share, usageTotal } from './Usage';
 
 function resumeCommand(platform: string, s: SessionView): string {
@@ -350,28 +351,26 @@ export function Drawer() {
   const now = useStore((st) => st.now);
   const open = !!s;
 
-  // Looking at a session counts as having seen it: its details are open in a window that is
-  // in view and focused, for a moment. A dashboard left open in a background tab or on another
-  // screen sees nothing (it marked finished sessions seen a second after they finished).
+  // Looking at a session counts as having seen it: its details are open, for a moment, while you
+  // look at the dashboard (lib/looking.ts: visible, and focused or just clicked in). A dashboard
+  // left open in a background tab or on another screen sees nothing (it marked finished sessions
+  // seen a second after they finished).
   useEffect(() => {
     if (!s || s.presence !== 'live') return;
     const a = attentionOf(s, settings, now);
     if (a !== 'done' && a !== 'forgotten' && a !== 'cache') return;
     let t: ReturnType<typeof setTimeout> | undefined;
     const arm = () => {
+      if (t && userLooking()) return; // already counting
       clearTimeout(t);
       t = undefined;
-      if (document.visibilityState === 'visible' && document.hasFocus()) t = setTimeout(() => void api.ack(s.key), SEEN_AFTER_MS);
+      if (userLooking()) t = setTimeout(() => userLooking() && void api.ack(s.key), SEEN_AFTER_MS);
     };
     arm();
-    window.addEventListener('focus', arm);
-    window.addEventListener('blur', arm);
-    document.addEventListener('visibilitychange', arm);
+    const off = onLookingChange(arm);
     return () => {
       clearTimeout(t);
-      window.removeEventListener('focus', arm);
-      window.removeEventListener('blur', arm);
-      document.removeEventListener('visibilitychange', arm);
+      off();
     };
   }, [s?.key, s?.turnEndedAt]); // eslint-disable-line react-hooks/exhaustive-deps
 

@@ -1,6 +1,7 @@
 /** Toasts, desktop notifications, tab-title and favicon badges. */
 import type { UiEvent } from '@shared/types';
 import { toast, ui, useStore } from '../store';
+import { userLooking } from './looking';
 
 export function notifyEvent(ev: UiEvent): void {
   const st = useStore.getState();
@@ -15,7 +16,8 @@ export function notifyEvent(ev: UiEvent): void {
   const prefix = ev.attention === 'needs-you' ? 'Needs you · ' : ev.attention === 'done' ? 'Done · ' : 'Interrupted · ';
   toast({ level, title: prefix + ev.title, body: ev.body, sessionKey: ev.sessionKey, attention: ev.attention }, ev.attention === 'needs-you' ? 15000 : 8000);
   if (!wanted || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
-  if (!document.hidden && document.hasFocus()) return;
+  // you are looking at the dashboard: the toast is enough
+  if (userLooking()) return;
   const n = new Notification(prefix + ev.title, { body: ev.body ?? '', tag: ev.sessionKey, icon: '/favicon.svg' });
   n.onclick = () => {
     window.focus();
