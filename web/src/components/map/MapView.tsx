@@ -6,6 +6,7 @@ import {
   Bot,
   ChevronDown,
   ChevronRight,
+  CircleCheck,
   CircleDot,
   Code2,
   ExternalLink,
@@ -55,7 +56,7 @@ function IssueLink({ si, className, title }: { si: SessionIssue; className: stri
   const url = issueUrl(si);
   const body = (
     <>
-      <CircleDot size={11} />#{si.key.number}
+      {si.issue?.state === 'CLOSED' ? <CircleCheck size={11} /> : <CircleDot size={11} />}#{si.key.number}
     </>
   );
   if (!url) {
@@ -216,7 +217,7 @@ const SessionCard = memo(function SessionCard({ s, grip }: { s: SessionView; gri
           <IssueLink
             si={si}
             className={`chip issue${si.confirmed ? '' : ' suggested'}${si.issue?.state === 'CLOSED' ? ' closed' : ''}`}
-            title={si.issue ? `#${si.key.number} ${si.issue.title}${si.confirmed ? '' : ` (guessed from the ${si.source})`}` : `#${si.key.number}`}
+            title={si.issue ? `#${si.key.number} ${si.issue.title}${si.issue.state === 'CLOSED' ? ' (closed)' : ''}${si.confirmed ? '' : ` (guessed from the ${si.source})`}` : `#${si.key.number}`}
           />
         )}
         {linkCount > 0 && (
@@ -401,7 +402,13 @@ function WorktreeNode({ g, rg, grip }: { g: WtGroup; rg: RepoGroup; grip?: React
         {st && st.behind > 0 && <span className="chip" title={`Behind ${st.upstream ?? 'upstream'}`}>↓{st.behind}</span>}
         {g.pr && <PrChip pr={g.pr} head={wt.head} last={wt.lastCommit} />}
         {[...issueSet.values()].map((si) => (
-          <IssueLink key={si!.key.number} si={si!} className="chip issue" title={si!.issue ? `#${si!.key.number} ${si!.issue.title}` : `#${si!.key.number}`} />
+          // green while open, purple once closed: as on the session cards (and GitHub)
+          <IssueLink
+            key={si!.key.number}
+            si={si!}
+            className={`chip issue${si!.issue?.state === 'CLOSED' ? ' closed' : ''}`}
+            title={si!.issue ? `#${si!.key.number} ${si!.issue.title}${si!.issue.state === 'CLOSED' ? ' (closed)' : ''}` : `#${si!.key.number}`}
+          />
         ))}
         {others.length > 0 && (
           <span className="chip outline" title={`The same branch is checked out on ${others.join(', ')}`}>

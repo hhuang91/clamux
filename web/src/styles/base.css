@@ -303,14 +303,20 @@ pre,
   color: var(--gh-open);
   background: color-mix(in srgb, var(--gh-open) 11%, transparent);
 }
+/* as on GitHub: open is green, closed is solid purple (with a check, like a merged PR) */
 .chip.issue.closed {
-  color: var(--gh-pr);
-  background: color-mix(in srgb, var(--gh-pr) 11%, transparent);
+  color: #fff;
+  background: var(--gh-pr);
 }
 .chip.suggested {
   background: transparent;
   border: 1px dashed currentColor;
   opacity: 0.85;
+}
+/* a guessed link to a closed issue stays dashed: purple text instead of the solid fill */
+.chip.issue.closed.suggested {
+  color: var(--gh-pr);
+  background: transparent;
 }
 .chip.pr {
   color: var(--gh-pr);

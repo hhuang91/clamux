@@ -369,7 +369,8 @@ function build(): Demo {
     issue(PIPELINE, 517, 'Eval harness: compare checkpoints on the holdout set', [feature], ['alex'], 'Q1 models', 1 * H),
     issue(PIPELINE, 512, 'Dataset v7: dedupe near-identical images', [L('data', '5319e7')], ['priya'], 'Q1 models', 8 * H),
     issue(PIPELINE, 509, 'Training OOM with batch 64 on 40 GB cards', [bug], ['alex'], undefined, 2 * D),
-    issue(PIPELINE, 503, 'Nightly DAG: retry transient storage errors', [L('infra', '1d76db')], [], undefined, 4 * D),
+    // closed already: the badge of the session still linked to it turns solid purple
+    { ...issue(PIPELINE, 503, 'Nightly DAG: retry transient storage errors', [L('infra', '1d76db')], [], undefined, 4 * D), state: 'CLOSED' },
   ];
   const pr = (repoId: string, number: number, title: string, head: string, closes: number[], isDraft: boolean, review?: string): PullRequest => ({
     id: `${repoId}!${number}`,
@@ -462,6 +463,7 @@ function build(): Demo {
     store.setMeta(webKey, { issue: { repoId: STOREFRONT, number: 490 } });
     store.setMeta(cartKey, { issue: { repoId: STOREFRONT, number: 490 }, ackAt: now - 30 * MIN });
     store.setMeta(evalKey, { issue: { repoId: PIPELINE, number: 517 } });
+    store.setMeta(`${studio.id}|${ids.dag}`, { issue: { repoId: PIPELINE, number: 503 } });
   };
 
   // made-up usage (USD at API prices over 5 hours / 7 days) for the usage panel

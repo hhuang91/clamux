@@ -235,7 +235,7 @@ function IssueSection({ s }: { s: SessionView }) {
     <div>
       {si ? (
         <div className="callout" style={{ alignItems: 'center' }}>
-          <CircleDot size={16} color={si.issue?.state === 'CLOSED' ? 'var(--gh-pr)' : 'var(--gh-open)'} />
+          {si.issue?.state === 'CLOSED' ? <CircleCheck size={16} color="var(--gh-pr)" /> : <CircleDot size={16} color="var(--gh-open)" />}
           <div className="grow">
             <div className="row" style={{ gap: 6 }}>
               <b style={{ margin: 0 }}>#{si.key.number}</b>
