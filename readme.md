@@ -213,7 +213,8 @@ own `ssh`, with your keys and `~/.ssh/config`.
    Optional features → OpenSSH Server, then `Start-Service sshd` in an admin PowerShell.
 2. **Key login from the hub PC**, so no password prompt gets in the way. Once, on the hub PC:
    `ssh-keygen -t ed25519` (Enter for the defaults; no need for an administrator shell). Then
-   copy the public key to the other machine (you type its password one last time):
+   copy the public key to the other machine (you type its password one last time; the very first
+   connection also asks whether to trust that machine's key: answer yes):
 
    - **To macOS / Linux**, from a Windows hub PC (from macOS / Linux, `ssh-copy-id you@other-machine`):
 

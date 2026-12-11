@@ -46,6 +46,17 @@ export interface StartParams {
   issue?: IssueKey;
 }
 
+/**
+ * Where a terminal opened: here (this PC, or another machine over ssh), or on that machine, which
+ * is easy to miss when you sit here: say so, and how to change it.
+ */
+function opened(machineId: string | undefined, what: string): void {
+  const m = machineId ? useStore.getState().machines[machineId] : undefined;
+  if (!m || m.isHub) return toast({ level: 'success', title: what }, 2600);
+  if (m.ssh) return toast({ level: 'success', title: `${what}: here, over ssh to ${m.label}` }, 2600);
+  toast({ level: 'info', title: `${what} on ${m.label}, not here`, body: `To get it on this PC, give ${m.label} an ssh target in Settings → Machines (README: More machines).` }, 8000);
+}
+
 /** What a start or resume did: in the background, in a terminal, or a terminal to trust the folder first. */
 function started(background: boolean, trust: boolean | undefined, verb: string): void {
   if (trust) toast({ level: 'info', title: 'Trust this folder first', body: 'Claude Code asks once per folder, in the terminal that just opened; then the session goes on in the background.' }, 9000);
@@ -54,7 +65,11 @@ function started(background: boolean, trust: boolean | undefined, verb: string):
 
 export const api = {
   ack: (key: string) => socket.call('session.ack', { key }).catch(() => undefined),
-  terminal: (key: string) => act('session.terminal', { key }, 'Opened a terminal in the session folder'),
+  terminal: async (key: string) => {
+    const r = await act('session.terminal', { key });
+    if (r) opened(useStore.getState().sessions[key]?.machineId, 'Opened a terminal in its folder');
+    return r;
+  },
   /** in the background unless asked otherwise (or turned off in the dialogs) */
   resume: async (key: string, opts: { force?: boolean; model?: string; effort?: string; remoteControl?: boolean; background?: boolean } = {}) => {
     const background = opts.background ?? launchPrefs().background;
@@ -63,7 +78,11 @@ export const api = {
     return r;
   },
   /** a background session, in a terminal (leave it with Ctrl+Z; it keeps running) */
-  show: (key: string) => act('session.show', { key }, 'Opening it in a terminal'),
+  show: async (key: string) => {
+    const r = await act('session.show', { key });
+    if (r) opened(useStore.getState().sessions[key]?.machineId, 'Opening it in a terminal');
+    return r;
+  },
   /** stop a background session; its conversation is kept */
   close: (key: string) => act('session.close', { key }, 'Closed, its conversation kept'),
   forget: (key: string) => act('session.forget', { key }),
@@ -71,7 +90,11 @@ export const api = {
   conversation: (key: string, opts: { limit?: number; before?: number } = {}) => socket.call<ConversationPage>('session.conversation', { key, limit: opts.limit ?? 80, ...(opts.before !== undefined ? { before: opts.before } : {}) }),
   artifactPreview: (key: string, path: string, head?: number) => socket.call('artifact.preview', head ? { key, path, head } : { key, path }),
   artifactOpen: (key: string, path: string) => act('artifact.open', { key, path }, 'Opening it on its machine'),
-  wtTerminal: (worktreeId: string, subpath?: string) => act('worktree.terminal', { worktreeId, subpath }, 'Opened a terminal'),
+  wtTerminal: async (worktreeId: string, subpath?: string) => {
+    const r = await act('worktree.terminal', { worktreeId, subpath });
+    if (r) opened(useStore.getState().worktrees[worktreeId]?.machineId, 'Opened a terminal');
+    return r;
+  },
   branches: (worktreeId: string) => socket.call<BranchList>('worktree.branches', { worktreeId }),
   folder: (machineId: string, path: string) => act('folder.open', { machineId, path }),
   editor: (machineId: string, path: string) => act('editor.open', { machineId, path }, 'Opening the editor'),

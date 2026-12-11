@@ -649,13 +649,23 @@ export function SettingsDialog() {
                 defaultValue={m.ssh ?? ''}
                 placeholder="ssh: you@host or alias"
                 title="How this PC reaches it with ssh (key login, no password): Show and the terminal buttons then open here, logged in to it. Empty: they open on that machine. See More machines in the README."
+                // Enter saves too (closing Settings with Esc right after typing would not)
+                onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                 onBlur={(e) => {
                   const v = e.target.value.trim();
                   if (v === (m.ssh ?? '')) return;
                   void api.machine(m.id, { ssh: v }).then((r) => {
+                    if (!r) return;
+                    const kept = (r as { ssh?: string }).ssh;
                     // a hub started before ssh targets existed answers without one: it did not keep it
-                    if (r && v && !(r as { ssh?: string }).ssh)
-                      toast({ level: 'warning', title: 'The hub did not keep it', body: 'It runs an older clamux: restart the hub, reload this page, then enter it again.' }, 9000);
+                    if (v && !kept) toast({ level: 'warning', title: 'The hub did not keep it', body: 'It runs an older clamux: restart the hub, reload this page, then enter it again.' }, 9000);
+                    else
+                      toast(
+                        kept
+                          ? { level: 'success', title: `${m.label}: Show and terminals open here`, body: `Over ssh to ${kept}. The first connection may ask you to trust that PC's key.` }
+                          : { level: 'success', title: `${m.label}: Show and terminals open there again` },
+                        4200,
+                      );
                   });
                 }}
               />
