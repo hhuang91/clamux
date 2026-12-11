@@ -210,16 +210,28 @@ own `ssh`, with your keys and `~/.ssh/config`.
 1. **An ssh server on the other machine.** Debian / Ubuntu: `sudo apt install openssh-server`.
    macOS: System Settings → General → Sharing → Remote Login. Windows: Settings → System →
    Optional features → OpenSSH Server, then `Start-Service sshd` in an admin PowerShell.
-2. **Key login from the hub PC**, so no password prompt gets in the way. On the hub PC (Windows):
+2. **Key login from the hub PC**, so no password prompt gets in the way. Once, on the hub PC:
+   `ssh-keygen -t ed25519` (Enter for the defaults; no need for an administrator shell). Then
+   copy the public key to the other machine (you type its password one last time):
 
-   ```powershell
-   ssh-keygen -t ed25519      # once, if you have no key yet (Enter for the defaults)
-   type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh you@other-machine "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
-   ```
+   - **To macOS / Linux**, from a Windows hub PC (from macOS / Linux, `ssh-copy-id you@other-machine`):
 
-   On macOS / Linux, `ssh-copy-id you@other-machine` does the second step. For a Windows machine
-   as the target, the key goes into `C:\Users\you\.ssh\authorized_keys` there, or into
-   `C:\ProgramData\ssh\administrators_authorized_keys` for an administrator account.
+     ```powershell
+     type $env:USERPROFILE\.ssh\id_ed25519.pub | ssh you@other-machine "mkdir -p ~/.ssh && cat >> ~/.ssh/authorized_keys"
+     ```
+
+   - **To Windows**: its ssh server runs commands in `cmd.exe`, and for an account in the
+     Administrators group it reads keys only from `C:\ProgramData\ssh\administrators_authorized_keys`,
+     which nobody but Administrators and SYSTEM may access (`ssh you@other-machine net localgroup
+     administrators` lists the administrators). For an administrator account:
+
+     ```powershell
+     scp $env:USERPROFILE\.ssh\id_ed25519.pub you@other-machine:hub.pub
+     ssh you@other-machine "type hub.pub >> C:\ProgramData\ssh\administrators_authorized_keys && icacls C:\ProgramData\ssh\administrators_authorized_keys /inheritance:r /grant *S-1-5-32-544:F /grant *S-1-5-18:F && del hub.pub"
+     ```
+
+     For any other account, the second line is
+     `ssh you@other-machine "mkdir .ssh 2>nul & type hub.pub >> .ssh\authorized_keys && del hub.pub"`.
 3. **Check it:** `ssh you@other-machine claude --version` prints a version without asking for a
    password. (If it says `claude` is not found, the next step still works: clamux runs claude
    where that machine's clamux found it.)

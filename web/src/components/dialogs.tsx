@@ -649,7 +649,15 @@ export function SettingsDialog() {
                 defaultValue={m.ssh ?? ''}
                 placeholder="ssh: you@host or alias"
                 title="How this PC reaches it with ssh (key login, no password): Show then opens its background sessions in a terminal here. Empty: they open on that machine. See More machines in the README."
-                onBlur={(e) => e.target.value.trim() !== (m.ssh ?? '') && void api.machine(m.id, { ssh: e.target.value.trim() })}
+                onBlur={(e) => {
+                  const v = e.target.value.trim();
+                  if (v === (m.ssh ?? '')) return;
+                  void api.machine(m.id, { ssh: v }).then((r) => {
+                    // a hub started before ssh targets existed answers without one: it did not keep it
+                    if (r && v && !(r as { ssh?: string }).ssh)
+                      toast({ level: 'warning', title: 'The hub did not keep it', body: 'It runs an older clamux: restart the hub, reload this page, then enter it again.' }, 9000);
+                  });
+                }}
               />
             )}
             <span className="hint">
