@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
 import { AlertTriangle, CircleDot, Link2, MonitorUp, Play, RotateCcw, Send, Settings } from 'lucide-react';
 import type { BranchList } from '@shared/protocol';
@@ -98,7 +98,9 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
   const samePath = (a: string, b: string) => a.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase() === b.replace(/\\/g, '/').replace(/\/+$/, '').toLowerCase();
   /** why the chosen branch cannot be used in this worktree (checked again on the machine) */
   const branchProblem = useMemo((): { title: string; body: string } | undefined => {
-    if (mode !== 'existing' || !wt || branchMode === 'keep') return undefined;
+    // While starting, the checks stay as they were on Start (there was no problem, or it would not
+    // have started): the machine creates the branch, which would then show as "already exists".
+    if (busy || mode !== 'existing' || !wt || branchMode === 'keep') return undefined;
     const others = Object.values(st.worktrees).filter((w) => w.machineId === machineId && w.repoId === repoId && w.id !== wt.id && w.exists);
     if (branchMode === 'new') {
       const name = branch.trim();
@@ -121,7 +123,7 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
       };
     }
     return undefined;
-  }, [mode, wt, branchMode, branch, switchTo, branchList, st.worktrees, machineId, repoId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [busy, mode, wt, branchMode, branch, switchTo, branchList, st.worktrees, machineId, repoId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const subpaths = useMemo(() => {
     const counts = new Map<string, number>();
@@ -151,6 +153,11 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
   const cwdPreview = mode === 'existing' ? (wt ? (subpath ? joinPath(wt.path, subpath) : wt.path) : '') : path ? (subpath ? joinPath(path, subpath) : path) : '';
 
   const busyFor = (w: WorktreeInfo) => Object.values(st.sessions).filter((s) => s.worktreeId === w.id && s.presence === 'live').length;
+  // live sessions in the chosen worktree, as on Start while starting (the new session is not one to warn about)
+  const liveBefore = useRef(0);
+  const liveNow = wt ? busyFor(wt) : 0;
+  if (!busy) liveBefore.current = liveNow;
+  const liveInWt = busy ? liveBefore.current : liveNow;
 
   const submit = async () => {
     if (!machineId) return;
@@ -336,13 +343,13 @@ export function NewSessionDialog({ preset }: { preset?: NewSessionPreset }) {
               </div>
             </div>
           )}
-          {wt && branchMode !== 'keep' && !branchProblem && (busyFor(wt) > 0 || (wt.status?.changed ?? 0) > 0) && (
+          {wt && branchMode !== 'keep' && !branchProblem && (liveInWt > 0 || (wt.status?.changed ?? 0) > 0) && (
             <div className="callout warn">
               <AlertTriangle size={16} color="var(--c-cache)" />
               <div className="grow">
-                {busyFor(wt) > 0 && (
+                {liveInWt > 0 && (
                   <div>
-                    {busyFor(wt) === 1 ? 'A live session works' : `${busyFor(wt)} live sessions work`} in this worktree: switching its branch changes the files under {busyFor(wt) === 1 ? 'it' : 'them'}.
+                    {liveInWt === 1 ? 'A live session works' : `${liveInWt} live sessions work`} in this worktree: switching its branch changes the files under {liveInWt === 1 ? 'it' : 'them'}.
                   </div>
                 )}
                 {(wt.status?.changed ?? 0) > 0 && (
