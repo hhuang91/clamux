@@ -342,6 +342,8 @@ const SEEN_AFTER_MS = 2500;
 
 export function Drawer() {
   const key = useStore((st) => st.selected);
+  // something over the details (a dialog, the palette, another session's chat): not being looked at
+  const covered = useStore((st) => !!st.dialog || st.paletteOpen || (!!st.chatWith && st.chatWith !== st.selected));
   const s = useStore((st) => (st.selected ? st.sessions[st.selected] : undefined));
   const machine = useStore((st) => (s ? st.machines[s.machineId] : undefined));
   const repo = useStore((st) => (s?.repoId ? st.repos[s.repoId] : undefined));
@@ -351,12 +353,13 @@ export function Drawer() {
   const now = useStore((st) => st.now);
   const open = !!s;
 
-  // Looking at a session counts as having seen it: its details are open, for a moment, while you
-  // look at the dashboard (lib/looking.ts: visible, and focused or just clicked in). A dashboard
-  // left open in a background tab or on another screen sees nothing (it marked finished sessions
-  // seen a second after they finished).
+  // Looking at a session counts as having seen it: its details are open and uncovered, for a
+  // moment, while you look at the dashboard (lib/looking.ts: visible, and focused or just clicked
+  // in). A dashboard left open in a background tab or on another screen sees nothing (it marked
+  // finished sessions seen a second after they finished), and neither do details under a dialog
+  // (a reply that came in while you filled in New session was marked seen behind it).
   useEffect(() => {
-    if (!s || s.presence !== 'live') return;
+    if (!s || s.presence !== 'live' || covered) return;
     const a = attentionOf(s, settings, now);
     if (a !== 'done' && a !== 'forgotten' && a !== 'cache') return;
     let t: ReturnType<typeof setTimeout> | undefined;
@@ -372,7 +375,7 @@ export function Drawer() {
       clearTimeout(t);
       off();
     };
-  }, [s?.key, s?.turnEndedAt]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [s?.key, s?.turnEndedAt, covered]); // eslint-disable-line react-hooks/exhaustive-deps
 
   void key;
   if (!s) return <div className="drawer" aria-hidden />;
