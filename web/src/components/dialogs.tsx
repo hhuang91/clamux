@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { AlertTriangle, CircleDot, Link2, MonitorUp, Play, RotateCcw, Send, Settings } from 'lucide-react';
+import { AlertTriangle, CircleDot, Globe, Link2, MonitorUp, Play, RotateCcw, Send, Settings } from 'lucide-react';
 import type { BranchList } from '@shared/protocol';
 import type { SessionView, WorktreeInfo } from '@shared/types';
 import { DEFAULT_BRANCH_TEMPLATE, expandTemplate, slugify } from '@shared/issues';
 import { baseName, dirName, joinPath, pathSep } from '@shared/paths';
+import { CLIENT_KEY_COMMAND, deviceKey, forwardCommand, shortKey } from '@shared/remote';
 import { api, type StartParams } from '../api';
 import { launchPrefs, saveLaunchPrefs } from '../lib/launchPrefs';
 import { askNotificationPermission } from '../lib/notify';
@@ -586,6 +587,133 @@ export function AddMachineDialog() {
   );
 }
 
+/**
+ * Remote access (hub/remote.ts): this dashboard on the user's other computers, through tailcat.
+ * Only computers added here (their tailcat client key) can connect.
+ */
+export function RemoteAccessDialog() {
+  const { remote, hub } = useStore(useShallow((s) => ({ remote: s.remote, hub: s.hub })));
+  const [name, setName] = useState('');
+  const [key, setKey] = useState('');
+  const [tcPath, setTcPath] = useState('');
+  const [busy, setBusy] = useState(false);
+  if (!hub) return null;
+  if (!remote)
+    return (
+      <Modal title="Remote access" icon={<Globe size={17} color="var(--accent)" />} onClose={ui.close}>
+        <div className="hint">The hub that runs this dashboard is older than this page: restart it (stop it, then start it again with the same command) to use remote access.</div>
+      </Modal>
+    );
+  const viaTunnel = hub.client === 'tunnel';
+  const keyOk = !!deviceKey(key);
+  const toggle = (on: boolean) => {
+    if (!on && viaTunnel && !window.confirm('You are using this dashboard through remote access: turning it off disconnects you. Turn it off?')) return;
+    void api.remote.update({ enabled: on });
+  };
+  const add = async () => {
+    if (!keyOk) return toast({ level: 'error', title: 'That is not a tailcat key', body: 'It looks like nodekey: and 64 letters and digits, as the command above prints it.' });
+    setBusy(true);
+    const r = await api.remote.addDevice(key, name);
+    setBusy(false);
+    if (r) {
+      setKey('');
+      setName('');
+    }
+  };
+  const remove = (d: { key: string; name: string }) => {
+    const warn = viaTunnel ? ' If it is the computer you are using now, you are disconnected.' : '';
+    if (window.confirm(`Remove ${d.name}? It can no longer connect.${warn}`)) void api.remote.removeDevice(d.key);
+  };
+  const newAddress = () => {
+    const warn = viaTunnel ? ' You are disconnected too: run the new command to come back.' : '';
+    if (window.confirm(`Make a new address? Every saved command stops working, on every computer.${warn}`)) void api.remote.newAddress();
+  };
+  const status = remote.state === 'on' ? <span className="chip ok">on</span> : remote.state === 'starting' ? <span className="chip">starting…</span> : remote.state === 'error' ? <span className="chip warn">not working</span> : <span className="muted">off</span>;
+  return (
+    <Modal title="Remote access" icon={<Globe size={17} color="var(--accent)" />} onClose={ui.close} wide>
+      <div className="hint">
+        Use this dashboard from your other computers through <b>tailcat</b> (github.com/tailscale/tailcat): an encrypted tunnel over Tailscale's relays, with no account or VPN to
+        set up. Only computers you add below can connect, and the address stays the same when the hub restarts.
+      </div>
+      {!remote.tailcat && (
+        <div className="callout waiting">
+          <AlertTriangle size={16} color="var(--c-waiting)" />
+          <div className="grow">
+            <b>tailcat is not installed on this PC (or not on PATH).</b> Install it (github.com/tailscale/tailcat, INSTALL.md: Scoop on Windows, Homebrew on macOS), or say where it is:
+            <div className="row" style={{ marginTop: 6 }}>
+              <input className="input mono grow" value={tcPath} onChange={(e) => setTcPath(e.target.value)} placeholder="C:\path\to\tailcat.exe" />
+              <button className="btn small" disabled={!tcPath.trim()} onClick={() => void api.remote.update({ tailcatPath: tcPath })}>
+                Use it
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+      <label className="row">
+        <Toggle on={remote.enabled} onChange={toggle} /> <b>Remote access</b> {status}
+      </label>
+      {remote.state === 'error' && remote.error && (
+        <div className="callout waiting">
+          <AlertTriangle size={16} color="var(--c-waiting)" />
+          <div className="grow">{remote.error}. It tries again by itself.</div>
+        </div>
+      )}
+      {viaTunnel && <div className="hint">You are connected through remote access: turning it off, a new address or removing this computer disconnects you.</div>}
+      <div>
+        <span className="label">1. Add each computer, once</span>
+        <div className="hint">
+          On that computer, install tailcat and run this. It makes the computer's key and prints it (if it says the key already exists, <code>tailcat printpub</code> prints it).
+        </div>
+        <Code text={CLIENT_KEY_COMMAND} />
+        <div className="row" style={{ marginTop: 8 }}>
+          <input className="input" style={{ width: 150 }} value={name} onChange={(e) => setName(e.target.value)} placeholder="Name, e.g. Laptop" />
+          <input className="input mono grow" value={key} onChange={(e) => setKey(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && void add()} placeholder="nodekey:…" />
+          <button className="btn small primary" disabled={!keyOk || busy} onClick={() => void add()}>
+            Add
+          </button>
+        </div>
+        <div style={{ marginTop: 8 }}>
+          {remote.devices.length === 0 ? (
+            <div className="hint">No computer yet: nobody can connect.</div>
+          ) : (
+            remote.devices.map((d) => (
+              <div key={d.key} className="row" style={{ padding: '3px 0' }}>
+                <b>{d.name}</b>
+                <span className="mono muted">{shortKey(d.key)}</span>
+                <span className="muted">added {ago(d.addedAt, Date.now())}</span>
+                <span className="spacer" />
+                <button className="btn small ghost" onClick={() => remove(d)}>
+                  Remove
+                </button>
+              </div>
+            ))
+          )}
+        </div>
+      </div>
+      <div>
+        <span className="label">2. Open the dashboard there</span>
+        {remote.state === 'on' && remote.address ? (
+          <Code text={forwardCommand(remote.address, remote.port)} />
+        ) : (
+          <div className="hint">{remote.enabled ? 'The command shows up once tailcat runs.' : 'Turn remote access on to get the command.'}</div>
+        )}
+        <div className="hint">
+          It keeps the tunnel open while it runs (Ctrl+C ends it) and opens the dashboard at <code>http://localhost:{remote.port}</code>. Save it on that computer: the address does not change. It only works
+          from the computers above; keep it to yourself anyway.
+        </div>
+        {remote.address && (
+          <div className="row" style={{ marginTop: 6 }}>
+            <button className="btn small ghost" onClick={newAddress}>
+              New address
+            </button>
+            <span className="hint">If a command got around: every saved one stops working.</span>
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
 export function SettingsDialog() {
   const { settings, machines, repos, github } = useStore(useShallow((s) => ({ settings: s.settings, machines: s.machines, repos: s.repos, github: s.github })));
   const [perm, setPerm] = useState(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
@@ -822,6 +950,8 @@ export function Dialogs() {
       return <ResumeDialog sessionKey={dialog.key} />;
     case 'add-machine':
       return <AddMachineDialog />;
+    case 'remote-access':
+      return <RemoteAccessDialog />;
     case 'settings':
       return <SettingsDialog />;
   }

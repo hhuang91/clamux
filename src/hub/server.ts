@@ -9,7 +9,12 @@
  * - WebSockets ignore CORS, so a random web page could otherwise drive a localhost server.
  *   Host and Origin must match an allowed host:port exactly (DNS rebinding, cross-site WS).
  * - Only a request that is literally local (loopback address AND a localhost Host) skips the
- *   token; anything else, including traffic arriving through a local proxy or tunnel, needs it.
+ *   token; anything else, including traffic arriving through a local proxy, needs it. (A tunnel
+ *   that also arrives from loopback with a localhost Host, e.g. `tailcat serve 7370` used with
+ *   `tailcat forward ... 7370`, cannot be told apart: use Remote access instead.)
+ * - Remote access (remote.ts) has its own loopback port, the tunnel door: tailcat lets only paired
+ *   devices through, so its browsers need no token, but they are never "this PC". Host must be
+ *   a loopback name and Origin the same origin (the other computer forwards to its own localhost).
  * - Every handler is wrapped: malformed input gets a 400, never a crash.
  */
 import { createReadStream, existsSync, statSync } from 'node:fs';
@@ -23,6 +28,7 @@ import { PROTOCOL_VERSION } from '../shared/protocol.js';
 import { VERSION } from '../util/config.js';
 import { logger } from '../util/log.js';
 import type { AgentConn, Hub, UiClient } from './hub.js';
+import type { TunnelDoor } from './remote.js';
 
 const log = logger('server');
 
@@ -112,20 +118,118 @@ export function hostRules(port: number, dev: boolean, extra = process.env.CLAMUX
   return { allowed, local };
 }
 
+/** The browser's own localhost on the other computer (`tailcat forward` listens there). */
+const TUNNEL_HOST = /^(?:localhost|127\.0\.0\.1|\[::1\]):\d{1,5}$/;
+
+/** Host and Origin rules of the tunnel door: a loopback Host, and a same-origin Origin if any. */
+export function tunnelHostOk(host: string): boolean {
+  return TUNNEL_HOST.test(host.toLowerCase());
+}
+
+export function tunnelOriginOk(origin: string, host: string): boolean {
+  const o = parseUrl(origin);
+  return !!o && o.protocol === 'http:' && `${o.hostname}:${o.port || '80'}`.toLowerCase() === host.toLowerCase();
+}
+
+/** How one listening port judges requests. */
+interface Door {
+  hostOk(req: http.IncomingMessage): boolean;
+  originOk(origin: string, req: http.IncomingMessage): boolean;
+  /** "this PC": no token needed, and the UI may get it */
+  isLocal(req: http.IncomingMessage): boolean;
+  /** may use the UI without the token */
+  trusted(req: http.IncomingMessage): boolean;
+  client(req: http.IncomingMessage): NonNullable<UiClient['client']>;
+}
+
+const hostOf = (req: http.IncomingMessage) => (req.headers.host ?? '').toLowerCase();
+
 export function startServer(hub: Hub, opts: ServerOptions): Promise<http.Server> {
   const rules = hostRules(opts.port, opts.dev);
-  const hostOf = (req: http.IncomingMessage) => (req.headers.host ?? '').toLowerCase();
-  const hostOk = (req: http.IncomingMessage) => rules.allowed.has(hostOf(req));
   const isLocal = (req: http.IncomingMessage) => isLoopback(req.socket.remoteAddress) && rules.local.has(hostOf(req));
-  const authed = (req: http.IncomingMessage, url: URL) => isLocal(req) || tokenOk(url.searchParams.get('token'), opts.token) || tokenOk(cookieToken(req), opts.token);
+  const mainDoor: Door = {
+    hostOk: (req) => rules.allowed.has(hostOf(req)),
+    originOk: (origin) => {
+      const o = parseUrl(origin);
+      return !!o && rules.allowed.has(`${o.hostname}:${o.port || (o.protocol === 'https:' ? '443' : '80')}`.toLowerCase());
+    },
+    isLocal,
+    trusted: isLocal,
+    client: (req) => (isLocal(req) ? 'local' : 'remote'),
+  };
+  const tunnel: Door = {
+    hostOk: (req) => tunnelHostOk(hostOf(req)),
+    originOk: (origin, req) => tunnelOriginOk(origin, hostOf(req)),
+    isLocal: () => false,
+    // tailcat connects from this PC, after checking the device (--allow)
+    trusted: (req) => isLoopback(req.socket.remoteAddress),
+    client: () => 'tunnel',
+  };
+  const { handleHttp, handleUpgrade } = handlers(hub, opts);
 
-  const handleHttp = (req: http.IncomingMessage, res: http.ServerResponse) => {
+  const server = http.createServer((req, res) => handleHttp(mainDoor, req, res));
+  server.on('upgrade', (req, socket, head) => handleUpgrade(mainDoor, req, socket, head));
+
+  // remote access: the tunnel's port, opened while it is on
+  let tunnelServer: http.Server | undefined;
+  const door: TunnelDoor = {
+    open: (port) =>
+      new Promise((resolve, reject) => {
+        const s = http.createServer((req, res) => handleHttp(tunnel, req, res));
+        s.on('upgrade', (req, socket, head) => handleUpgrade(tunnel, req, socket, head));
+        s.once('error', (err: NodeJS.ErrnoException) => reject(err.code === 'EADDRINUSE' ? new Error(`port ${port} on this PC is in use (remote access needs it)`) : err));
+        s.listen(port, '127.0.0.1', () => {
+          tunnelServer = s;
+          resolve();
+        });
+      }),
+    close: () =>
+      new Promise((resolve) => {
+        const s = tunnelServer;
+        tunnelServer = undefined;
+        if (!s) return resolve();
+        s.close(() => resolve());
+        s.closeAllConnections();
+        hub.dropTunnelClients();
+      }),
+  };
+  server.on('close', () => void door.close());
+
+  return new Promise((resolve, reject) => {
+    server.once('error', (err: NodeJS.ErrnoException) => {
+      if (err.code === 'EADDRINUSE') reject(new Error(`port ${opts.port} is in use: is clamux already running?`));
+      else reject(err);
+    });
+    server.listen(opts.port, opts.host, () => {
+      hub.remote.attachDoor(door);
+      resolve(server);
+    });
+  });
+}
+
+/** The HTTP and WebSocket handlers, judged by the door the request came through. */
+function handlers(hub: Hub, opts: ServerOptions) {
+  const authed = (door: Door, req: http.IncomingMessage, url: URL) => door.trusted(req) || tokenOk(url.searchParams.get('token'), opts.token) || tokenOk(cookieToken(req), opts.token);
+  const uiWss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
+  const agentWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 });
+
+  const handleHttp = (door: Door, req: http.IncomingMessage, res: http.ServerResponse) => {
+    try {
+      serveHttp(door, req, res);
+    } catch (err) {
+      log.debug('request failed', err);
+      if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain' }).end('bad request');
+      else res.destroy();
+    }
+  };
+
+  const serveHttp = (door: Door, req: http.IncomingMessage, res: http.ServerResponse) => {
     const url = parseUrl(req.url);
     if (!url) {
       res.writeHead(400, { 'content-type': 'text/plain' }).end('bad request');
       return;
     }
-    if (!hostOk(req)) {
+    if (!door.hostOk(req)) {
       res.writeHead(421, { 'content-type': 'text/plain' }).end('unknown host');
       return;
     }
@@ -134,7 +238,7 @@ export function startServer(hub: Hub, opts: ServerOptions): Promise<http.Server>
       return;
     }
     if (url.pathname === '/clamux.mjs') {
-      if (!authed(req, url)) {
+      if (!authed(door, req, url)) {
         res.writeHead(401).end('token required');
         return;
       }
@@ -145,7 +249,7 @@ export function startServer(hub: Hub, opts: ServerOptions): Promise<http.Server>
       pipeFile(opts.bundlePath, res, { 'content-type': 'text/javascript; charset=utf-8', 'content-disposition': 'attachment; filename="clamux.mjs"' });
       return;
     }
-    if (!authed(req, url)) {
+    if (!authed(door, req, url)) {
       res.writeHead(401, { 'content-type': 'text/html; charset=utf-8' }).end(
         '<!doctype html><meta charset="utf-8"><title>clamux</title><body style="font:15px system-ui;padding:3rem;max-width:40rem">' +
           '<h2>clamux needs its token</h2><p>Open the address shown by <code>clamux token</code> on the hub machine, e.g. <code>http://this-host:' +
@@ -163,20 +267,7 @@ export function startServer(hub: Hub, opts: ServerOptions): Promise<http.Server>
     serveStatic(opts.webDir, url.pathname, res, opts.dev);
   };
 
-  const server = http.createServer((req, res) => {
-    try {
-      handleHttp(req, res);
-    } catch (err) {
-      log.debug('request failed', err);
-      if (!res.headersSent) res.writeHead(400, { 'content-type': 'text/plain' }).end('bad request');
-      else res.destroy();
-    }
-  });
-
-  const uiWss = new WebSocketServer({ noServer: true, maxPayload: 8 * 1024 * 1024 });
-  const agentWss = new WebSocketServer({ noServer: true, maxPayload: 64 * 1024 * 1024 });
-
-  server.on('upgrade', (req, socket, head) => {
+  const handleUpgrade = (door: Door, req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
     const reject = (code: number, msg: string) => {
       try {
         socket.write(`HTTP/1.1 ${code} ${msg}\r\nConnection: close\r\n\r\n`);
@@ -188,15 +279,13 @@ export function startServer(hub: Hub, opts: ServerOptions): Promise<http.Server>
       const url = parseUrl(req.url);
       if (!url) return reject(400, 'Bad Request');
       if (url.pathname === '/ws') {
-        if (!hostOk(req)) return reject(421, 'Misdirected Request');
+        if (!door.hostOk(req)) return reject(421, 'Misdirected Request');
         const origin = req.headers.origin;
-        if (origin) {
-          const o = parseUrl(origin);
-          if (!o || !rules.allowed.has(`${o.hostname}:${o.port || (o.protocol === 'https:' ? '443' : '80')}`.toLowerCase())) return reject(403, 'Forbidden');
-        }
-        if (!authed(req, url)) return reject(401, 'Unauthorized');
-        const local = isLocal(req);
-        uiWss.handleUpgrade(req, socket, head, (ws) => onUi(hub, ws, local));
+        if (origin && !door.originOk(origin, req)) return reject(403, 'Forbidden');
+        if (!authed(door, req, url)) return reject(401, 'Unauthorized');
+        const local = door.isLocal(req);
+        const client = door.client(req);
+        uiWss.handleUpgrade(req, socket, head, (ws) => onUi(hub, ws, local, client));
         return;
       }
       if (url.pathname === '/agent') {
@@ -210,15 +299,9 @@ export function startServer(hub: Hub, opts: ServerOptions): Promise<http.Server>
       log.debug('upgrade failed', err);
       socket.destroy();
     }
-  });
+  };
 
-  return new Promise((resolve, reject) => {
-    server.once('error', (err: NodeJS.ErrnoException) => {
-      if (err.code === 'EADDRINUSE') reject(new Error(`port ${opts.port} is in use: is clamux already running?`));
-      else reject(err);
-    });
-    server.listen(opts.port, opts.host, () => resolve(server));
-  });
+  return { handleHttp, handleUpgrade };
 }
 
 function pipeFile(file: string, res: http.ServerResponse, headers: http.OutgoingHttpHeaders): void {
@@ -285,8 +368,8 @@ function errorText(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
-function onUi(hub: Hub, ws: WebSocket, local: boolean): void {
-  const client: UiClient = { local, send: (m: HubToUi) => send(ws, m) };
+function onUi(hub: Hub, ws: WebSocket, local: boolean, kind: NonNullable<UiClient['client']>): void {
+  const client: UiClient = { local, client: kind, send: (m: HubToUi) => send(ws, m), close: () => ws.close(4003, 'remote access changed') };
   hub.addUi(client);
   ws.on('message', (data) => {
     const frame = parseFrame(data);

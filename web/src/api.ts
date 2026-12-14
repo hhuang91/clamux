@@ -1,6 +1,6 @@
 /** Actions: everything the UI asks the hub to do. Errors surface as toasts. */
 import type { BranchList, ConversationPage } from '@shared/protocol';
-import type { ClamuxMessage, HubSettings, IssueKey, SessionLink, SessionMeta } from '@shared/types';
+import type { ClamuxMessage, HubSettings, IssueKey, RemoteAccessView, SessionLink, SessionMeta } from '@shared/types';
 import { launchPrefs } from './lib/launchPrefs';
 import { notifyEvent } from './lib/notify';
 import { applyHubMessage, toast, useStore } from './store';
@@ -51,7 +51,13 @@ export interface StartParams {
  * is easy to miss when you sit here: say so, and how to change it.
  */
 function opened(machineId: string | undefined, what: string): void {
-  const m = machineId ? useStore.getState().machines[machineId] : undefined;
+  const { machines, hub } = useStore.getState();
+  const m = machineId ? machines[machineId] : undefined;
+  // a browser on another computer (remote access, LAN): it opened on one of the PCs, never here
+  if (hub?.client && hub.client !== 'local') {
+    const where = !m || m.isHub || m.ssh ? Object.values(machines).find((x) => x.isHub)?.label ?? 'the hub PC' : m.label;
+    return toast({ level: 'info', title: `${what} on ${where}, not on this computer`, body: 'This dashboard runs on the hub PC: windows and terminals open on the PCs, not where you are browsing from.' }, 6000);
+  }
   if (!m || m.isHub) return toast({ level: 'success', title: what }, 2600);
   if (m.ssh) return toast({ level: 'success', title: `${what}: here, over ssh to ${m.label}` }, 2600);
   toast({ level: 'info', title: `${what} on ${m.label}, not here`, body: `To get it on this PC, give ${m.label} an ssh target in Settings → Machines (README: More machines).` }, 8000);
@@ -114,4 +120,10 @@ export const api = {
   settings: (patch: Partial<HubSettings>) => act<HubSettings>('settings.update', { patch }),
   machine: (machineId: string, patch: { label?: string; hue?: number; ssh?: string }) => act('machine.update', { machineId, ...patch }),
   forgetMachine: (machineId: string) => act('machine.forget', { machineId }),
+  remote: {
+    update: (patch: { enabled?: boolean; tailcatPath?: string }) => act<RemoteAccessView>('remote.update', patch),
+    addDevice: (key: string, name: string) => act<RemoteAccessView>('remote.device.add', { key, name }, 'Computer added: it can connect now'),
+    removeDevice: (key: string) => act<RemoteAccessView>('remote.device.remove', { key }, 'Computer removed: it cannot connect any more'),
+    newAddress: () => act<RemoteAccessView>('remote.newAddress', {}, 'New address: the old command no longer works'),
+  },
 };

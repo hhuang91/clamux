@@ -480,10 +480,39 @@ export interface HubInfo {
   /** Token remote agents need (only sent to local UI clients). */
   token?: string;
   bundleAvailable: boolean;
+  /**
+   * Where this browser is: on the hub PC, on another computer with the token (LAN, a proxy), or on
+   * another computer through remote access. Windows and terminals always open on the PCs, so
+   * only "local" may say "here".
+   */
+  client?: 'local' | 'remote' | 'tunnel';
+}
+
+/** A computer allowed to use remote access: its tailcat client key (`tailcat genkey --client`). */
+export interface RemoteDevice {
+  /** nodekey:<64 hex> */
+  key: string;
+  name: string;
+  addedAt: number;
+}
+
+/** Remote access (hub/remote.ts): this dashboard on the user's other computers, over tailcat. */
+export interface RemoteAccessView {
+  /** the tailcat program the hub runs, if it found one */
+  tailcat?: string;
+  enabled: boolean;
+  state: 'off' | 'starting' | 'on' | 'error';
+  /** the tailcat address (a secret: only paired devices can use it) */
+  address?: string;
+  error?: string;
+  /** the tunnel's port, on this PC and on the other computer */
+  port: number;
+  devices: RemoteDevice[];
 }
 
 export interface UiState {
   hub: HubInfo;
+  remote: RemoteAccessView;
   machines: Machine[];
   repos: Repo[];
   worktrees: WorktreeInfo[];
@@ -504,6 +533,7 @@ export interface UiPatch {
   settings?: HubSettings;
   github?: GitHubStatus;
   hub?: HubInfo;
+  remote?: RemoteAccessView;
 }
 
 export interface UiEvent {

@@ -1,6 +1,6 @@
 import { useMemo } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { AppWindow, Check, ChevronDown, ChevronRight, CircleCheck, MonitorUp, Plus, RotateCcw, SquareTerminal } from 'lucide-react';
+import { AppWindow, Check, ChevronDown, ChevronRight, CircleCheck, Globe, MonitorUp, Plus, RotateCcw, SquareTerminal } from 'lucide-react';
 import type { SessionView } from '@shared/types';
 import { baseName } from '@shared/paths';
 import { api } from '../api';
@@ -117,6 +117,7 @@ export function Rail() {
     }),
   );
   const now = useStore((s) => s.now);
+  const remote = useStore((s) => s.remote);
   const total = ATTENTION_ORDER.reduce((n, a) => n + groups[a].length, 0);
   const urgent = groups['needs-you'].length + groups.done.length + groups.cache.length + groups.interrupted.length;
   return (
@@ -179,6 +180,15 @@ export function Rail() {
         ))}
         <button className="btn small ghost" style={{ justifyContent: 'flex-start' }} onClick={() => ui.open({ kind: 'add-machine' })}>
           <MonitorUp size={13} /> Add another machine
+        </button>
+        <button className="btn small ghost" style={{ justifyContent: 'flex-start' }} onClick={() => ui.open({ kind: 'remote-access' })} title="Use this dashboard from your other computers">
+          <Globe size={13} /> Remote access
+          {remote?.enabled && (
+            <>
+              <span className="spacer" />
+              <StatusDot tone={remote.state === 'on' ? 'done' : remote.state === 'error' ? 'waiting' : 'offline'} />
+            </>
+          )}
         </button>
         <button className="btn small ghost" style={{ justifyContent: 'flex-start' }} onClick={() => ui.open({ kind: 'new-session' })}>
           <Plus size={13} /> New session

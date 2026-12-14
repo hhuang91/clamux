@@ -122,7 +122,7 @@ async function cmdDemo(args: Args): Promise<void> {
   const port = Number(str(args.port) ?? 7390);
   const dataDir = mkdtempSync(path.join(os.tmpdir(), 'clamux-demo-'));
   const token = newToken();
-  const hub = new Hub({ dataDir, machineId: 'demo-studio', port, host: '127.0.0.1', token, bundleAvailable: false });
+  const hub = new Hub({ dataDir, machineId: 'demo-studio', port, host: '127.0.0.1', token, bundleAvailable: false, demo: true });
   const server = await startServer(hub, { port, host: '127.0.0.1', token, webDir: webDir(), bundlePath: undefined, dev: !!args.dev });
   startDemo(hub);
   const url = `http://127.0.0.1:${port}`;

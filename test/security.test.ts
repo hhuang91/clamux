@@ -103,6 +103,59 @@ describe('hub server', () => {
   });
 });
 
+describe('remote access: the tunnel door', () => {
+  const tport = () => hub.remote.port;
+  const treq = (p: string, host = `localhost:${tport()}`) =>
+    new Promise<number>((resolve, reject) => {
+      const r = http.request({ host: '127.0.0.1', port: tport(), path: p, headers: { host } }, (res) => {
+        res.resume();
+        resolve(res.statusCode ?? 0);
+      });
+      r.on('error', reject);
+      r.end();
+    });
+  /** a WebSocket to the tunnel port, with its first message (the state) */
+  const tws = (p: string, opts: WebSocket.ClientOptions = {}) =>
+    new Promise<{ open: boolean; status?: number; socket?: WebSocket; first?: Promise<string> }>((resolve) => {
+      const s = new WebSocket(`ws://127.0.0.1:${tport()}${p}`, opts);
+      const first = new Promise<string>((r) => s.once('message', (d) => r(String(d))));
+      s.on('open', () => resolve({ open: true, socket: s, first }));
+      s.on('unexpected-response', (_q, res) => resolve({ open: false, status: res.statusCode }));
+      s.on('error', () => resolve({ open: false }));
+    });
+
+  it('is closed until remote access opens it', async () => {
+    await expect(treq('/')).rejects.toThrow();
+  });
+
+  it('lets browsers in without the token but never as this PC, and checks Host and Origin', async () => {
+    await hub.remote.tunnelDoor!.open(tport());
+    expect(await treq('/')).toBe(200);
+    expect(await treq('/', `127.0.0.1:${tport()}`)).toBe(200);
+    expect(await treq('/', `evil.example.com:${tport()}`)).toBe(421); // DNS rebinding
+    expect(await treq('/', `${os.hostname().toLowerCase()}:${tport()}`)).toBe(421); // only the other computer's own localhost
+
+    const ok = await tws('/ws', { origin: `http://127.0.0.1:${tport()}` });
+    expect(ok.open).toBe(true);
+    const state = JSON.parse(await ok.first!) as { t: string; state: { hub: { client?: string; token?: string } } };
+    expect(state.t).toBe('state');
+    expect(state.state.hub.client).toBe('tunnel');
+    expect(state.state.hub.token).toBeUndefined(); // the hub's token stays on the hub PC
+
+    expect((await tws('/ws', { origin: 'http://localhost:3000' })).status).toBe(403); // another page on that computer
+    expect((await tws('/ws', { origin: 'https://evil.example.com' })).status).toBe(403);
+    expect((await tws('/agent')).status).toBe(401); // agents still need the token
+
+    // turning remote access off disconnects the browsers that came through it and closes the port
+    const closed = new Promise<number>((r) => ok.socket!.on('close', (code) => r(code)));
+    await hub.remote.tunnelDoor!.close();
+    expect(await closed).toBe(4003);
+    await expect(treq('/')).rejects.toThrow();
+    // the hub's own port is unchanged
+    expect((await req('/')).status).toBe(200);
+  });
+});
+
 describe('agent hook endpoint', () => {
   it('only answers requests addressed to localhost on its port', async () => {
     const lport = port + 1;

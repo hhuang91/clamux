@@ -57,7 +57,16 @@ question hook) / **idle**.
   refresh made Windows flash a terminal window now and then, even with the process hidden.
 - `store.ts`: `~/.clamux/hub.json` + per-machine caches so offline machines still show.
 - `server.ts`: static UI, `/clamux.mjs` (the helper for other machines), WS `/ws` (UI) and WS
-  `/agent` (token).
+  `/agent` (token). The same handlers serve two doors: the hub port (token unless literally local)
+  and, while remote access is on, the tunnel port (hub port + 2, loopback only): no token, never
+  "this PC", `Host` a loopback name with any port and `Origin` the same origin. Each UI client is
+  told where it is (`HubInfo.client`: local / remote / tunnel), so the UI never says a terminal
+  opened "here" for a browser on another computer.
+- `remote.ts`: remote access. Runs `tailcat serve --json --key=<~/.clamux/tailcat/hub.private.json>
+  --allow=<paired device keys, or none> <tunnel port>`; the key is made once with
+  `--fixed-region` so the address never changes. Device changes restart tailcat (a removed device
+  is cut off at once); it restarts with backoff when it exits; its pid file lets the next hub stop
+  a tailcat a crashed hub left running. State in `~/.clamux/remote.json`.
 - `demo.ts`: `clamux hub --demo`. A made-up world (three machines, two repos, sessions in every
   state, issues, PRs, conversations, artifact previews) fed through in-process fake agent
   connections; GitHub is switched to fixed data and never calls `gh`, and the hub keeps its

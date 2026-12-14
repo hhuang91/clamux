@@ -35,6 +35,7 @@ import { baseName, joinPath, makeHandle, splitPath } from '../shared/paths.js';
 import { VERSION } from '../util/config.js';
 import { logger } from '../util/log.js';
 import { GitHubService } from './github.js';
+import { RemoteAccess, tunnelPortFor } from './remote.js';
 import { HubStore } from './store.js';
 
 const log = logger('hub');
@@ -49,13 +50,18 @@ export interface AgentConn {
 
 export interface UiClient {
   local: boolean;
+  /** where the browser is (HubInfo.client); "local" when not given */
+  client?: 'local' | 'remote' | 'tunnel';
   send(msg: HubToUi): void;
+  close?(): void;
 }
 
 const HUES = [212, 268, 162, 28, 330, 96, 190, 48, 0, 240];
 
 export interface HubOptions {
   dataDir: string;
+  /** the demo hub: remote access is shown, never run */
+  demo?: boolean;
   machineId: string;
   port: number;
   host: string;
@@ -65,6 +71,7 @@ export interface HubOptions {
 
 export class Hub extends EventEmitter {
   readonly store: HubStore;
+  readonly remote: RemoteAccess;
   readonly github = new GitHubService();
   readonly machines = new Map<string, Machine>();
   readonly agents = new Map<string, AgentConn>();
@@ -84,6 +91,7 @@ export class Hub extends EventEmitter {
   constructor(readonly opts: HubOptions) {
     super();
     this.store = new HubStore(opts.dataDir);
+    this.remote = new RemoteAccess(opts.dataDir, tunnelPortFor(opts.port), () => this.queuePatch({ remote: this.remote.view() }), opts.demo);
     // offline machines: show their last-known state
     for (const [id, rec] of Object.entries(this.store.data.machines)) {
       this.machines.set(id, { ...rec.info, label: rec.label ?? rec.info.label, online: false, isHub: id === opts.machineId, lastSeen: rec.lastSeen, hue: rec.hue, ssh: rec.ssh });
@@ -100,12 +108,13 @@ export class Hub extends EventEmitter {
   }
 
   stop(): void {
+    this.remote.stop();
     this.github.stop();
     for (const id of this.dirtyCaches) this.persistMachineCache(id);
     this.store.flush();
   }
 
-  hubInfo(local: boolean): HubInfo {
+  hubInfo(local: boolean, client: UiClient['client'] = local ? 'local' : 'remote'): HubInfo {
     const lan = this.opts.host !== '127.0.0.1' && this.opts.host !== 'localhost';
     const urls: string[] = [];
     if (lan) {
@@ -125,6 +134,7 @@ export class Hub extends EventEmitter {
       lanEnabled: lan,
       token: local ? this.opts.token : undefined,
       bundleAvailable: this.opts.bundleAvailable,
+      client,
     };
   }
 
@@ -673,16 +683,22 @@ export class Hub extends EventEmitter {
 
   addUi(c: UiClient): void {
     this.ui.add(c);
-    c.send({ t: 'state', state: this.uiState(c.local) });
+    c.send({ t: 'state', state: this.uiState(c.local, c.client) });
+  }
+
+  /** Remote access went off: browsers that came through it go too. */
+  dropTunnelClients(): void {
+    for (const c of [...this.ui]) if (c.client === 'tunnel') c.close?.();
   }
 
   removeUi(c: UiClient): void {
     this.ui.delete(c);
   }
 
-  uiState(local: boolean): UiState {
+  uiState(local: boolean, client?: UiClient['client']): UiState {
     return {
-      hub: this.hubInfo(local),
+      hub: this.hubInfo(local, client),
+      remote: this.remote.view(),
       machines: [...this.machines.values()],
       repos: [...this.repos.values()],
       worktrees: [...this.worktrees.values()],
@@ -700,6 +716,7 @@ export class Hub extends EventEmitter {
     if (p.github) this.patch.github = p.github;
     if (p.settings) this.patch.settings = p.settings;
     if (p.hub) this.patch.hub = p.hub;
+    if (p.remote) this.patch.remote = p.remote;
     this.schedulePatch();
   }
 
@@ -963,6 +980,17 @@ export class Hub extends EventEmitter {
         this.queueUpsert('machines', [next]);
         return next;
       }
+      case 'remote.update': {
+        if (typeof p.tailcatPath === 'string') await this.remote.setTailcatPath(p.tailcatPath);
+        if (typeof p.enabled === 'boolean') await this.remote.setEnabled(p.enabled);
+        return this.remote.view();
+      }
+      case 'remote.device.add':
+        return this.remote.addDevice(p.key, p.name);
+      case 'remote.device.remove':
+        return this.remote.removeDevice(p.key);
+      case 'remote.newAddress':
+        return this.remote.newAddress();
       case 'machine.forget': {
         const id = String(p.machineId);
         if (this.agents.has(id)) throw new Error('machine is online');

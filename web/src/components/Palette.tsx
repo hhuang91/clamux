@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useShallow } from 'zustand/react/shallow';
-import { CircleDot, FolderGit2, GitBranch, History, MonitorUp, Moon, Network, Plus, RefreshCw, Search, Settings } from 'lucide-react';
+import { CircleDot, FolderGit2, GitBranch, Globe, History, MonitorUp, Moon, Network, Plus, RefreshCw, Search, Settings } from 'lucide-react';
 import { baseName } from '@shared/paths';
 import { api } from '../api';
 import { ago, hueColor } from '../lib/format';
@@ -139,6 +139,7 @@ export function Palette() {
     action('issues', <CircleDot size={14} />, 'Go to issues', () => ui.setView('issues'));
     action('sessions', <History size={14} />, 'Go to all sessions', () => ui.setView('sessions'));
     action('machine', <MonitorUp size={14} />, 'Add another machine…', () => ui.open({ kind: 'add-machine' }));
+    action('remote', <Globe size={14} />, 'Remote access (use this dashboard from another computer)…', () => ui.open({ kind: 'remote-access' }));
     action('gh', <RefreshCw size={14} />, 'Refresh GitHub issues and PRs', () => void api.refreshGitHub());
     action('git', <RefreshCw size={14} />, 'Refresh git status everywhere', () => void api.refreshGit());
     action('theme', <Moon size={14} />, 'Toggle dark mode', () => void api.settings({ theme: document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark' }));

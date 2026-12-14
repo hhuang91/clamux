@@ -101,6 +101,8 @@ its own and shows:
 - **Session-to-session messaging** (with the plugin): connect two sessions from the UI and
   they get introduced; sessions message each other with `clamux-msg send <handle> "…"`, across
   machines, and idle sessions wake up to read it.
+- **Remote access**: the dashboard on your other computers through an encrypted tailcat tunnel,
+  for the computers you add only ([below](#use-the-dashboard-from-another-computer-remote-access)).
 
 <table>
   <tr>
@@ -248,6 +250,33 @@ ssh client: built into Windows 10 and 11 (Settings → Optional features → Ope
 Client if it is missing), macOS and Linux. Close, messages and everything else keep going through
 the clamux helper on that machine and need no ssh.
 
+## Use the dashboard from another computer (remote access)
+
+**Remote access**, in the left panel under Add another machine, opens this dashboard on your other
+computers: no `--lan`, port forwarding or VPN. It uses [tailcat](https://github.com/tailscale/tailcat)
+(WireGuard tunnels over Tailscale's relays, no Tailscale account). Install tailcat on the hub PC
+and on each computer you want to use (Scoop on Windows, Homebrew on macOS: tailcat's INSTALL.md).
+
+1. **Turn it on.** The hub runs `tailcat serve` itself, with a key kept in `~/.clamux/tailcat/`,
+   so the address stays the same when the hub restarts.
+2. **Add each computer, once.** On it, run `tailcat genkey --client --key=client-default`; it
+   prints that computer's key (`nodekey:…`). Add it in the dialog. tailcat refuses every computer
+   that is not on the list, so the command alone, should it get around, opens nothing.
+3. **Open the dashboard there** with the command the dialog shows:
+
+   ```
+   tailcat forward --open-browser <address> 7372
+   ```
+
+   It opens `http://localhost:7372` and keeps the tunnel open until Ctrl+C. Save it on that
+   computer. Removing the computer, or **New address**, ends it at once.
+
+The dashboard there can do everything it does on the hub PC, but windows and terminals still open
+on the PCs (the hub PC, or the machine a session runs on), not on the computer you browse from.
+Don't point a tunnel at the hub's own port instead (`tailcat serve 7370` with
+`tailcat forward … 7370`): the hub cannot tell that from a browser on the hub PC, so it would let
+anyone with the address in without the token.
+
 ## Commands
 
 | | |
@@ -286,6 +315,11 @@ does not know.
   local (loopback address *and* `Host: localhost/127.0.0.1:<port>`) skips the token; everything
   else (other machines, other browsers, traffic through a local tunnel or proxy) needs the token
   from `~/.clamux/config.json`. A browser that opens `/?token=…` once keeps an HttpOnly cookie.
+- Remote access arrives on a port of its own (`127.0.0.1:7372`, open only while it is on).
+  tailcat lets only the computers you added through (`--allow`, by their keys), so those browsers
+  need no token, but they never count as this PC: they don't get the token, `Host` must be a
+  loopback name and `Origin` the same origin. A hub that died with tailcat still running stops it
+  on its next start (it would still let in computers removed since).
 - `Host` and `Origin` must match an allowed `host:port` exactly, so other web pages cannot drive
   clamux (cross-site WebSocket, DNS rebinding). The hook endpoint (`127.0.0.1:7371`) refuses
   requests with an `Origin` or a foreign `Host`.

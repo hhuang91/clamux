@@ -10,6 +10,7 @@ import type {
   IssueKey,
   Machine,
   PullRequest,
+  RemoteAccessView,
   Repo,
   SessionLink,
   SessionView,
@@ -35,6 +36,7 @@ export type Dialog =
   | { kind: 'link-issue'; key: string }
   | { kind: 'resume'; key: string }
   | { kind: 'add-machine' }
+  | { kind: 'remote-access' }
   | { kind: 'settings' }
   | null;
 
@@ -62,6 +64,7 @@ export interface Store extends Records {
   connected: boolean;
   loaded: boolean;
   hub?: HubInfo;
+  remote?: RemoteAccessView;
   settings: HubSettings;
   github: GitHubStatus;
 
@@ -207,6 +210,7 @@ export function applyHubMessage(msg: HubToUi): UiEvent | undefined {
     useStore.setState({
       loaded: true,
       hub: st.hub,
+      remote: st.remote,
       settings: st.settings,
       github: st.github,
       machines: toRecord(st.machines),
@@ -236,6 +240,7 @@ export function applyHubMessage(msg: HubToUi): UiEvent | undefined {
       if (p.settings) next.settings = p.settings;
       if (p.github) next.github = p.github;
       if (p.hub) next.hub = p.hub;
+      if (p.remote) next.remote = p.remote;
       return next;
     });
     return undefined;
