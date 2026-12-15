@@ -304,6 +304,9 @@ const SessionCard = memo(function SessionCard({ s, grip }: { s: SessionView; gri
   );
 });
 
+/** Over, or on a machine that is disconnected (the cross, as everywhere else). */
+const pastDot = (s: SessionView) => (s.machineOffline ? { tone: 'offline' as const, title: `Machine offline · ${s.presence}` } : { tone: 'ended' as const, title: 'Ended' });
+
 function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
   const open = useStore((st) => !!st.expandedPast[id]);
   const now = useStore((st) => st.now);
@@ -331,7 +334,7 @@ function PastSessions({ id, past }: { id: string; past: SessionView[] }) {
       {open &&
         past.slice(0, 12).map((s) => (
           <div key={s.key} className={`past-row${s.meta.hidden ? ' archived' : ''}`} onClick={() => ui.select(s.key)} title={titleOf(s)}>
-            <StatusDot tone="ended" />
+            <StatusDot {...pastDot(s)} />
             <span className="ellipsis">{titleOf(s)}</span>
             <span className="muted">{ago(s.lastActivityAt, now)}</span>
             <button className="icon-btn small" title="Resume" onClick={stop(() => void api.resume(s.key))}>

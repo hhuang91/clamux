@@ -87,7 +87,8 @@
   stroke: color-mix(in srgb, var(--c-interrupted) 65%, transparent);
   stroke-dasharray: 2 4;
 }
-.edge.t-ended {
+.edge.t-ended,
+.edge.t-offline {
   stroke-dasharray: 3 4;
   opacity: 0.8;
 }
@@ -400,11 +401,13 @@
   border-color: color-mix(in srgb, var(--c-interrupted) 35%, var(--border));
 }
 .session[data-tone='ended'],
+.session[data-tone='offline'],
 .session.past {
   background: var(--surface-2);
   box-shadow: none;
 }
-.session[data-tone='ended'] .s-title {
+.session[data-tone='ended'] .s-title,
+.session[data-tone='offline'] .s-title {
   color: var(--text-2);
   font-weight: 550;
 }

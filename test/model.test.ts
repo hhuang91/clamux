@@ -47,6 +47,10 @@ describe('labels', () => {
     expect(statusOf(session({ activity: 'working' }), DEFAULT_SETTINGS, NOW).tone).toBe('working');
     expect(statusOf(session({ cacheExpiresAt: NOW - 1 }), DEFAULT_SETTINGS, NOW).tone).toBe('cold');
     expect(statusOf(session({ presence: 'interrupted' }), DEFAULT_SETTINGS, NOW).label).toBe('Interrupted');
+    expect(statusOf(session({ presence: 'ended' }), DEFAULT_SETTINGS, NOW).tone).toBe('ended');
+    // a disconnected machine's sessions all get the cross, ended ones too
+    for (const presence of ['live', 'interrupted', 'ended'] as const) expect(statusOf(session({ presence, machineOffline: true }), DEFAULT_SETTINGS, NOW).tone).toBe('offline');
+    expect(statusOf(session({ presence: 'ended', machineOffline: true }), DEFAULT_SETTINGS, NOW).label).toBe('Machine offline · ended');
   });
 });
 

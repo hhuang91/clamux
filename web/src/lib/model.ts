@@ -54,7 +54,8 @@ export interface StatusInfo {
 }
 
 export function statusOf(s: SessionView, settings: HubSettings, now: number): StatusInfo {
-  if (s.machineOffline && s.presence === 'live') return { tone: 'offline', label: 'Machine offline: last known state' };
+  // the machine is gone, whatever the session last did: nothing here can be opened or resumed now
+  if (s.machineOffline) return { tone: 'offline', label: s.presence === 'live' ? 'Machine offline: last known state' : `Machine offline · ${s.presence}` };
   if (s.presence === 'interrupted') return { tone: 'interrupted', label: 'Interrupted' };
   if (s.presence === 'ended') return { tone: 'ended', label: 'Ended' };
   switch (s.activity) {
