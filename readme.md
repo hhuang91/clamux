@@ -122,18 +122,32 @@ and issues.</sub>
 
 ## Quick start (the PC that runs the command center)
 
-Needs Node.js 22+, git, and ideally the GitHub CLI (`gh auth login`) for issues and PRs.
+Needs Node.js 22.6+, git, and ideally the GitHub CLI (`gh auth login`) for issues and PRs.
+
+clamux is one file, the same for Windows, macOS and Linux: download `clamux.mjs` from the
+[latest release](https://github.com/hhuang91/clamux/releases/latest) and run it.
 
 ```powershell
-npm install
-npm run build
-node dist/clamux.mjs hub --open        # or: npm start
+# Windows (PowerShell)
+Invoke-WebRequest https://github.com/hhuang91/clamux/releases/latest/download/clamux.mjs -OutFile clamux.mjs
+node clamux.mjs hub --open
+```
+
+```sh
+# macOS / Linux
+curl -fLO https://github.com/hhuang91/clamux/releases/latest/download/clamux.mjs
+node clamux.mjs hub --open
 ```
 
 Open http://127.0.0.1:7370. That's it: clamux reads Claude Code's local files, so every session
 on this machine shows up, including ones you started before clamux.
 
-To have a `clamux` command everywhere: `npm link` (or `npm i -g .`) in this folder.
+Below, `clamux …` stands for `node clamux.mjs …`. To update, download the file again and restart
+the hub.
+
+**From source** instead: clone this repo, then `npm install`, `npm run build` and
+`node dist/clamux.mjs hub --open` (or `npm start`). `npm link` there gives you a `clamux` command
+everywhere.
 
 ### Optional: the Claude Code plugin
 
@@ -337,7 +351,7 @@ does not know.
 ```powershell
 npm run dev          # hub (tsx watch) + Vite on http://localhost:5173
 npm run check        # typecheck + tests
-npm run build        # dist/web + dist/clamux.mjs
+npm run build        # dist/web + dist/clamux.mjs (everything in one file, the UI too)
 ```
 
 See `docs/architecture.md` for how the pieces fit together and `CLAUDE.md` for conventions.

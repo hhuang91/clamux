@@ -22,6 +22,7 @@ export default defineConfig({
   build: {
     outDir: fileURLToPath(new URL('./dist/web', import.meta.url)),
     emptyOutDir: true,
+    license: true, // dist/web/.vite/license.md: build-server.mjs puts it into clamux.mjs
     chunkSizeWarningLimit: 1500,
   },
 });

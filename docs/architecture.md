@@ -107,3 +107,10 @@ A local marketplace (`plugin/.claude-plugin/marketplace.json`) with one plugin:
 
 The hub bundles these files (`__CLAMUX_PLUGIN_FILES__`); `clamux plugin install` writes them to
 `~/.clamux/claude-plugin` and registers that folder as a marketplace.
+
+## One file (`scripts/build-server.mjs`)
+
+`dist/clamux.mjs` holds everything: server, plugin files, status line script, the built UI
+(`__CLAMUX_WEB_FILES__`) and the licenses of what is bundled (a comment at its end). In clamux's own
+checkout the hub serves `dist/web` from disk instead, so a rebuilt page needs no hub restart; a
+lone file never looks for a UI next to it.

@@ -50,6 +50,8 @@ export interface ServerOptions {
   host: string;
   token: string;
   webDir: string | undefined;
+  /** the UI inside clamux.mjs (path -> text), used when there is no webDir */
+  webFiles?: Record<string, string>;
   bundlePath: string | undefined;
   dev: boolean;
 }
@@ -264,7 +266,8 @@ function handlers(hub: Hub, opts: ServerOptions) {
       res.writeHead(302, { 'set-cookie': `clamux_token=${encodeURIComponent(given)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=31536000`, location: '/' }).end();
       return;
     }
-    serveStatic(opts.webDir, url.pathname, res, opts.dev);
+    if (!opts.webDir && opts.webFiles?.['index.html']) serveEmbedded(opts.webFiles, url.pathname, res);
+    else serveStatic(opts.webDir, url.pathname, res, opts.dev);
   };
 
   const handleUpgrade = (door: Door, req: http.IncomingMessage, socket: import('node:stream').Duplex, head: Buffer) => {
@@ -316,11 +319,29 @@ function pipeFile(file: string, res: http.ServerResponse, headers: http.Outgoing
   });
 }
 
+/** The UI from inside clamux.mjs. Only its own files can be named; anything else is the app's page. */
+function serveEmbedded(files: Record<string, string>, pathname: string, res: http.ServerResponse): void {
+  const decoded = safeDecode(pathname);
+  if (decoded === undefined || decoded.includes('\0')) {
+    res.writeHead(400).end();
+    return;
+  }
+  const name = decoded.replace(/^\/+/, '');
+  const file = Object.hasOwn(files, name) ? name : 'index.html';
+  res
+    .writeHead(200, {
+      'content-type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
+      'cache-control': file.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      'x-content-type-options': 'nosniff',
+    })
+    .end(files[file]);
+}
+
 function serveStatic(webDir: string | undefined, pathname: string, res: http.ServerResponse, dev: boolean): void {
   if (!webDir || !existsSync(path.join(webDir, 'index.html'))) {
     res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(
       `<!doctype html><meta charset="utf-8"><title>clamux</title><body style="font:15px system-ui;padding:3rem">` +
-        (dev ? '<p>Dev mode: open the Vite server at <a href="http://localhost:5173">http://localhost:5173</a>.</p>' : '<p>The UI is not built. Run <code>npm run build</code>.</p>') +
+        (dev ? '<p>Dev mode: open the Vite server at <a href="http://localhost:5173">http://localhost:5173</a>.</p>' : '<p>This build has no UI. Run <code>npm run build</code>.</p>') +
         '</body>',
     );
     return;

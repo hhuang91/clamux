@@ -17,7 +17,7 @@ Command center for Claude Code sessions across repos, worktrees and machines. Re
 
 ```
 npm run check       # tsc (server + web) and vitest — run before calling anything done
-npm run build       # dist/web + dist/clamux.mjs (single-file server bundle)
+npm run build       # dist/web + dist/clamux.mjs (everything in one file, the UI too; releases carry it)
 npm run dev         # hub with tsx watch + Vite dev server on :5173
 ```
 

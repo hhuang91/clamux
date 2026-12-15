@@ -10,7 +10,7 @@
  *   clamux plugin install [--yes]                                add the Claude Code plugin (hooks + messaging)
  *   clamux msg peers | send <handle> <text>                      message sessions from a shell
  */
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
@@ -62,12 +62,26 @@ function isBundle(): boolean {
   return thisFile().endsWith('.mjs');
 }
 
+declare const __CLAMUX_WEB_FILES__: Record<string, string> | undefined;
+
+/**
+ * The UI on disk, in clamux's own checkout only (a rebuilt page shows up without a hub restart).
+ * A lone clamux.mjs uses the UI inside it, never a "web" folder that happens to be next to it.
+ */
 function webDir(): string | undefined {
-  const here = path.dirname(thisFile());
-  for (const cand of [path.join(here, 'web'), path.join(here, '..', 'dist', 'web')]) {
-    if (existsSync(path.join(cand, 'index.html'))) return cand;
+  const root = path.join(path.dirname(thisFile()), '..'); // of dist/clamux.mjs and of src/cli.ts
+  const dir = path.join(root, 'dist', 'web');
+  try {
+    const pkg = JSON.parse(readFileSync(path.join(root, 'package.json'), 'utf8')) as { name?: string };
+    return pkg.name === 'clamux' && existsSync(path.join(dir, 'index.html')) ? dir : undefined;
+  } catch {
+    return undefined;
   }
-  return undefined;
+}
+
+/** The UI inside clamux.mjs: path -> text. */
+function webFiles(): Record<string, string> | undefined {
+  return typeof __CLAMUX_WEB_FILES__ !== 'undefined' ? __CLAMUX_WEB_FILES__ : undefined;
 }
 
 function openBrowser(url: string): void {
@@ -123,7 +137,7 @@ async function cmdDemo(args: Args): Promise<void> {
   const dataDir = mkdtempSync(path.join(os.tmpdir(), 'clamux-demo-'));
   const token = newToken();
   const hub = new Hub({ dataDir, machineId: 'demo-studio', port, host: '127.0.0.1', token, bundleAvailable: false, demo: true });
-  const server = await startServer(hub, { port, host: '127.0.0.1', token, webDir: webDir(), bundlePath: undefined, dev: !!args.dev });
+  const server = await startServer(hub, { port, host: '127.0.0.1', token, webDir: webDir(), webFiles: webFiles(), bundlePath: undefined, dev: !!args.dev });
   startDemo(hub);
   const url = `http://127.0.0.1:${port}`;
   console.log(`
@@ -164,6 +178,7 @@ async function cmdHub(args: Args): Promise<void> {
     host: cfg.hub.host,
     token: cfg.hub.token,
     webDir: webDir(),
+    webFiles: webFiles(),
     bundlePath: isBundle() ? thisFile() : undefined,
     dev,
   });
