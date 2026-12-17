@@ -9,7 +9,7 @@
  * (crash, forced reboot), which is exactly when the user wants a "resume" button.
  */
 import { EventEmitter } from 'node:events';
-import { promises as fsp, watch, existsSync, type FSWatcher } from 'node:fs';
+import { promises as fsp, readFileSync, readlinkSync, watch, existsSync, type FSWatcher } from 'node:fs';
 import path from 'node:path';
 import { run } from '../util/exec.js';
 import { logger } from '../util/log.js';
@@ -83,6 +83,44 @@ function pidExists(pid: number): boolean {
 }
 
 const CLAUDE_IMAGE = /claude|node|bun|deno/i;
+/** The program file behind it: .../claude/versions/2.1.352, or one called claude, node, ... */
+const CLAUDE_EXE = /[\\/]claude[\\/]versions[\\/]|[\\/](?:claude|node|bun|deno)[^\\/]*$/i;
+
+/** When a process started (clock ticks since boot): field 22 of Linux's /proc/<pid>/stat. */
+export function startTicks(stat: string): string | undefined {
+  // the name, field 2, is in parentheses and may itself hold spaces and parentheses
+  const v = stat.slice(stat.lastIndexOf(')') + 1).trim().split(/\s+/)[19];
+  return v && /^\d+$/.test(v) ? v : undefined;
+}
+
+/** What Linux tells about a process; nothing elsewhere, or where it may not be read. */
+function linuxProcess(pid: number): { exe?: string; started?: string } {
+  if (process.platform !== 'linux') return {};
+  const out: { exe?: string; started?: string } = {};
+  try {
+    out.started = startTicks(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+  } catch {
+    /* gone, or hidden */
+  }
+  try {
+    out.exe = readlinkSync(`/proc/${pid}/exe`);
+  } catch {
+    /* another user's */
+  }
+  return out;
+}
+
+/**
+ * Is the process with a session's pid that session, or has the pid been reused? On Linux the name
+ * alone is not enough: Claude Code starts background sessions from its own program file, named
+ * after its version, so ps calls them "2.1.352". Linux registry files hold the start time, though,
+ * and the path of the program file says claude.
+ */
+export function isSessionProcess(p: { image?: string; exe?: string; started?: string }, procStart?: string): boolean {
+  if (p.started && p.started === procStart) return true;
+  if (p.image === undefined || CLAUDE_IMAGE.test(p.image)) return true;
+  return !!p.exe && CLAUDE_EXE.test(p.exe);
+}
 
 /** pid -> process image name, for every process on the machine. */
 async function processImages(): Promise<Map<number, string> | undefined> {
@@ -183,8 +221,7 @@ export class SessionRegistry extends EventEmitter {
     if (pid === process.pid || !pidExists(pid)) return false;
     // Guard against pid reuse (e.g. after a reboot): the pid must belong to a claude-like process…
     if (this.images && Date.now() - this.imagesAt < 60_000) {
-      const image = this.images.get(pid);
-      if (image !== undefined && !CLAUDE_IMAGE.test(image)) return false;
+      if (!isSessionProcess({ image: this.images.get(pid), ...linuxProcess(pid) }, procStart)) return false;
     }
     // …and, where we could check it, one that started when the registry says it did.
     if (procStart && this.startChecks.get(`${pid}:${procStart}`) === false) return false;

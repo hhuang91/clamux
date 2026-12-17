@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { expandTemplate, issueMentionsFromText, issueNumbersFromBranch, issueNumbersFromFolder, slugify } from '../src/shared/issues.js';
 import { baseName, joinPath, makeHandle, relativeInside, shortPath } from '../src/shared/paths.js';
 import { parseRemoteUrl, parseStatusV2, parseWorktreeList } from '../src/agent/git.js';
-import { parseRegistryEntry } from '../src/agent/registry.js';
+import { isSessionProcess, parseRegistryEntry, startTicks } from '../src/agent/registry.js';
 
 const nums = (hits: { number: number }[]) => hits.map((h) => h.number);
 
@@ -78,6 +78,32 @@ describe('git parsing', () => {
     expect(ssh?.github).toEqual({ host: 'github.com', owner: 'Acme', name: 'monorepo' });
     expect(parseRemoteUrl('ssh://git@gitlab.example.com:2222/group/sub/proj.git')).toMatchObject({ key: 'gitlab.example.com/group/sub/proj', github: undefined });
     expect(parseRemoteUrl('not a url')).toBeUndefined();
+  });
+});
+
+describe('is a pid still the session', () => {
+  const exe = '/home/me/.local/share/claude/versions/2.1.352';
+  it('reads the start time from /proc/<pid>/stat, whatever the process is called', () => {
+    const rest = 'S 1 54598 54598 0 -1 4194304 1 2 3 4 5 6 7 8 20 0 12 0 8812345 900 100';
+    expect(startTicks(`54598 (2.1.352) ${rest}`)).toBe('8812345');
+    expect(startTicks(`54598 (odd ) name) ${rest}`)).toBe('8812345');
+    expect(startTicks('')).toBeUndefined();
+  });
+  it('knows a Linux background session, which ps calls by its version', () => {
+    expect(isSessionProcess({ image: '2.1.352', exe, started: '8812345' }, '8812345')).toBe(true);
+    expect(isSessionProcess({ image: '2.1.352', exe })).toBe(true);
+    expect(isSessionProcess({ image: '2.1.352', exe: `${exe} (deleted)` })).toBe(true); // updated while it ran
+    expect(isSessionProcess({ image: '2.1.352', started: '8812345' }, '8812345')).toBe(true);
+  });
+  it('still tells a reused pid', () => {
+    expect(isSessionProcess({ image: 'bash', exe: '/usr/bin/bash', started: '99' }, '8812345')).toBe(false);
+    expect(isSessionProcess({ image: 'vim', exe: '/home/claude/bin/vim' })).toBe(false);
+    expect(isSessionProcess({ image: 'svchost.exe' }, '134420110865580620')).toBe(false);
+  });
+  it('goes by the name elsewhere', () => {
+    expect(isSessionProcess({ image: 'claude.exe' }, '134420110865580620')).toBe(true);
+    expect(isSessionProcess({ image: '/Users/me/.local/share/claude/versions/2.1.352' })).toBe(true); // macOS: ps gives the path
+    expect(isSessionProcess({})).toBe(true); // not listed yet
   });
 });
 
