@@ -266,6 +266,26 @@ ssh client: built into Windows 10 and 11 (Settings → Optional features → Ope
 Client if it is missing), macOS and Linux. Close, messages and everything else keep going through
 the clamux helper on that machine and need no ssh.
 
+**Git on a Windows machine, over ssh.** In these terminals git (and lazygit) may fail with
+`Unable to persist credentials with the 'wincredman' credential store`. That is Windows, not
+clamux: git's https logins are kept in Windows Credential Manager, which
+[is not available in ssh logins](https://github.com/git-ecosystem/git-credential-manager/blob/main/docs/credstores.md).
+Ssh keys still work, so let git reach GitHub over ssh. On that machine:
+
+1. If `ssh -T git@github.com` does not greet you by name: `ssh-keygen -t ed25519`, add
+   `.ssh\id_ed25519.pub` to your GitHub account (Settings → SSH and GPG keys; authorize it for
+   organizations with single sign-on), and try again. On an account other people use too, give the
+   key a passphrase: it signs in as you.
+2. Use ssh for every GitHub repo there, whatever its remote says:
+
+   ```
+   git config --global "url.git@github.com:.insteadOf" "https://github.com/"
+   ```
+
+   Undo it with `git config --global --unset "url.git@github.com:.insteadOf"`.
+
+`gh` keeps its login in the same place, so it may say it is not logged in over ssh.
+
 ## Use the dashboard from another computer (remote access)
 
 **Remote access**, in the left panel under Add another machine, opens this dashboard on your other
