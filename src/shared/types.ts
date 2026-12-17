@@ -419,6 +419,11 @@ export interface RepoPrefs {
 
 export interface HubSettings {
   theme: 'system' | 'light' | 'dark';
+  /** The UI's font: clamux's own choice, the bundled Comic Shanns Mono, or the names below. */
+  font?: 'default' | 'comic' | 'custom';
+  /** font: 'custom': names of fonts installed where the browser runs, for text and for code. */
+  customFont?: string;
+  customMono?: string;
   groupBy: 'machine' | 'repo';
   notifyNeedsYou: boolean;
   notifyDone: boolean;

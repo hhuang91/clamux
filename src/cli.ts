@@ -20,7 +20,7 @@ import { STATUS_LINE_FILE, statusLineSetup } from './agent/planLimits.js';
 import { startLocalServer } from './agent/localServer.js';
 import { HubClient } from './agent/remote.js';
 import { Hub, type AgentConn } from './hub/hub.js';
-import { startServer } from './hub/server.js';
+import { startServer, type WebFiles } from './hub/server.js';
 import { startDemo } from './hub/demo.js';
 import { autostartVbs } from './autostart.js';
 import { installPlugin, writePlugin } from './plugin.js';
@@ -62,7 +62,7 @@ function isBundle(): boolean {
   return thisFile().endsWith('.mjs');
 }
 
-declare const __CLAMUX_WEB_FILES__: Record<string, string> | undefined;
+declare const __CLAMUX_WEB_FILES__: WebFiles | undefined;
 
 /**
  * The UI on disk, in clamux's own checkout only (a rebuilt page shows up without a hub restart).
@@ -79,8 +79,8 @@ function webDir(): string | undefined {
   }
 }
 
-/** The UI inside clamux.mjs: path -> text. */
-function webFiles(): Record<string, string> | undefined {
+/** The UI inside clamux.mjs. */
+function webFiles(): WebFiles | undefined {
   return typeof __CLAMUX_WEB_FILES__ !== 'undefined' ? __CLAMUX_WEB_FILES__ : undefined;
 }
 

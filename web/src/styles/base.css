@@ -1,8 +1,30 @@
+/*
+ * Settings → Font → Comic (fonts/LICENSE-ComicShannsMono.md); fetched only when it is used. Its
+ * capitals reach 0.65 em: 82 / 18 centers them in the line (its own 75 / 25 sat them ~1px high).
+ */
+@font-face {
+  font-family: 'clamux Comic Shanns Mono';
+  src: url('../fonts/ComicShannsMono-Regular.woff2') format('woff2');
+  font-weight: 400;
+  font-display: swap;
+  ascent-override: 82%;
+  descent-override: 18%;
+}
+@font-face {
+  font-family: 'clamux Comic Shanns Mono';
+  src: url('../fonts/ComicShannsMono-Bold.woff2') format('woff2');
+  font-weight: 700;
+  font-display: swap;
+  ascent-override: 82%;
+  descent-override: 18%;
+}
+
 /* ───────────── tokens ───────────── */
+/* --user-font, --user-mono: the chosen fonts, each with a comma at its end (App.tsx, useFont) */
 :root {
-  --font: ui-sans-serif, 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
-  --font-display: 'Segoe UI Variable Display', 'Segoe UI', ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --mono: 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --font: var(--user-font,) ui-sans-serif, 'Segoe UI Variable Text', 'Segoe UI', system-ui, -apple-system, 'Helvetica Neue', Arial, sans-serif;
+  --font-display: var(--user-font,) 'Segoe UI Variable Display', 'Segoe UI', ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --mono: var(--user-mono,) 'Cascadia Code', 'Cascadia Mono', 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --r-xs: 5px;
   --r-s: 7px;
   --r: 10px;

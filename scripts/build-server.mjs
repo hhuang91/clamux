@@ -7,22 +7,28 @@ import path from 'node:path';
 
 const pkg = JSON.parse(readFileSync('package.json', 'utf8'));
 
-function collect(root, base = root, out = {}) {
+function collect(root, read = (buf) => buf.toString('utf8'), base = root, out = {}) {
   for (const name of readdirSync(root)) {
     const full = path.join(root, name);
-    if (statSync(full).isDirectory()) collect(full, base, out);
-    else out[path.relative(base, full).split(path.sep).join('/')] = readFileSync(full, 'utf8');
+    if (statSync(full).isDirectory()) collect(full, read, base, out);
+    else out[path.relative(base, full).split(path.sep).join('/')] = read(readFileSync(full));
   }
   return out;
 }
 
-// the UI, as text (all of its files are; a binary one would need another encoding)
+// the UI: path -> text, or { b64 } for what is not text (the fonts)
 const WEB = 'dist/web';
-const web = existsSync(`${WEB}/index.html`) ? collect(WEB) : {};
+function embed(buf) {
+  try {
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(buf);
+  } catch {
+    return { b64: buf.toString('base64') };
+  }
+}
+const web = existsSync(`${WEB}/index.html`) ? collect(WEB, embed) : {};
 const webLicenses = web['.vite/license.md'];
 delete web['.vite/license.md'];
 if (!Object.keys(web).length) console.warn('dist/web is missing: this clamux.mjs has no UI (run npm run build)');
-for (const [file, text] of Object.entries(web)) if (text.includes('\uFFFD')) throw new Error(`${WEB}/${file} is not text: embed it some other way`);
 
 await build({
   entryPoints: ['src/cli.ts'],
@@ -50,6 +56,7 @@ await build({
 const notices = [
   `clamux ${pkg.version}, https://github.com/hhuang91/clamux, Apache License 2.0:\n\n${readFileSync('LICENSE', 'utf8')}`,
   `ws (bundled in the server), MIT:\n\n${readFileSync('node_modules/ws/LICENSE', 'utf8')}`,
+  `Bundled in the UI (font):\n\n${readFileSync('web/src/fonts/LICENSE-ComicShannsMono.md', 'utf8')}`,
   ...(webLicenses ? [`Bundled in the UI:\n\n${webLicenses}`] : []),
 ].join(`\n\n${'-'.repeat(80)}\n\n`);
 appendFileSync('dist/clamux.mjs', `\n/*!\n${notices.replaceAll('*/', '* /')}\n*/\n`);

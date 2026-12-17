@@ -714,6 +714,59 @@ export function RemoteAccessDialog() {
   );
 }
 
+/** Is this font installed where the browser runs? (It then draws text of another width than the generic ones.) */
+function fontInstalled(name: string): boolean {
+  const ctx = document.createElement('canvas').getContext('2d');
+  if (!ctx) return true;
+  const width = (font: string) => {
+    ctx.font = `72px ${font}`;
+    return ctx.measureText('mmmmwwwwiiiillllMW@#0123').width;
+  };
+  return ['monospace', 'serif', 'sans-serif'].some((g) => width(`"${name}", ${g}`) !== width(g));
+}
+
+function FontNameField({ label, value, placeholder, save }: { label: string; value?: string; placeholder: string; save: (v: string) => void }) {
+  const [text, setText] = useState(value ?? '');
+  useEffect(() => setText(value ?? ''), [value]);
+  const commit = () => {
+    if (text.trim() !== (value ?? '')) save(text);
+  };
+  const names = value ? value.split(', ') : [];
+  return (
+    <Field label={label} hint={names.length && !names.some(fontInstalled) ? `Not installed on this computer: ${value}. The default font shows instead.` : undefined}>
+      <input className="input" value={text} onChange={(e) => setText(e.target.value)} onBlur={commit} onKeyDown={(e) => e.key === 'Enter' && commit()} placeholder={placeholder} />
+    </Field>
+  );
+}
+
+function FontSetting() {
+  const { font = 'default', customFont, customMono } = useStore(useShallow((s) => ({ font: s.settings.font, customFont: s.settings.customFont, customMono: s.settings.customMono })));
+  const save = async (patch: { font?: 'default' | 'comic' | 'custom'; customFont?: string; customMono?: string }) => {
+    const r = await api.settings(patch);
+    // a hub from before this setting ignores it
+    if (r && patch.font && r.font !== patch.font) toast({ level: 'warning', title: 'The hub did not keep the font', body: 'It is older than this page: restart it, then choose the font again.' }, 9000);
+  };
+  return (
+    <div>
+      <Field label="Font" hint={font === 'custom' ? 'Names of fonts installed on the computer you browse from. Several, separated by commas: the first one installed is used.' : undefined}>
+        <div className="seg">
+          {([['default', 'Default'], ['comic', 'Comic'], ['custom', 'Custom']] as const).map(([v, t]) => (
+            <button key={v} className={font === v ? 'on' : ''} onClick={() => void save({ font: v })} title={v === 'comic' ? 'Comic Shanns Mono, for text and code (comes with clamux)' : undefined}>
+              {t}
+            </button>
+          ))}
+        </div>
+      </Field>
+      {font === 'custom' && (
+        <div className="field-row" style={{ marginTop: 8 }}>
+          <FontNameField label="Text" value={customFont} placeholder="e.g. Comic Sans MS" save={(v) => void save({ customFont: v })} />
+          <FontNameField label="Code, paths and branches" value={customMono} placeholder="e.g. ComicShannsMono Nerd Font" save={(v) => void save({ customMono: v })} />
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function SettingsDialog() {
   const { settings, machines, repos, github } = useStore(useShallow((s) => ({ settings: s.settings, machines: s.machines, repos: s.repos, github: s.github })));
   const [perm, setPerm] = useState(typeof Notification === 'undefined' ? 'unsupported' : Notification.permission);
@@ -741,6 +794,7 @@ export function SettingsDialog() {
           )}
         </Field>
       </div>
+      <FontSetting />
       <div className="field-row">
         <label className="row">
           <Toggle on={settings.notifyNeedsYou} onChange={(v) => void api.settings({ notifyNeedsYou: v })} /> Notify when a session needs me

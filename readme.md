@@ -101,6 +101,8 @@ its own and shows:
 - **Session-to-session messaging** (with the plugin): connect two sessions from the UI and
   they get introduced; sessions message each other with `clamux-msg send <handle> "…"`, across
   machines, and idle sessions wake up to read it.
+- **Your font**: Settings → Font has the default, **Comic** (the bundled Comic Shanns Mono, for
+  text and code) and **Custom**, any font installed on the computer you browse from.
 - **Remote access**: the dashboard on your other computers through an encrypted tailcat tunnel,
   for the computers you add only ([below](#use-the-dashboard-from-another-computer-remote-access)).
 

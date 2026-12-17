@@ -10,5 +10,6 @@ plugin/clamux/bin/clamux-msg text eol=lf
 *.cmd text eol=crlf
 *.bat text eol=crlf
 *.png binary
+*.woff2 binary
 *.jpg binary
 *.jpeg binary

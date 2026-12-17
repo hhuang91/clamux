@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
+import { useShallow } from 'zustand/react/shallow';
 import { Loader2 } from 'lucide-react';
+import { fontPrefixes } from '@shared/fonts';
 import { socket } from './api';
 import { setBadge } from './lib/notify';
 import { ui, useStore } from './store';
@@ -32,6 +34,18 @@ function useTheme(): 'light' | 'dark' {
   return theme as 'light' | 'dark';
 }
 
+/** Settings → Font: the chosen fonts go before clamux's own (base.css). */
+function useFont(): void {
+  const { text, mono } = useStore(useShallow((s) => fontPrefixes(s.settings)));
+  useEffect(() => {
+    const st = document.documentElement.style;
+    for (const [name, v] of [['--user-font', text], ['--user-mono', mono]] as const) {
+      if (v) st.setProperty(name, v);
+      else st.removeProperty(name);
+    }
+  }, [text, mono]);
+}
+
 function typing(e: KeyboardEvent): boolean {
   const t = e.target as HTMLElement | null;
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
@@ -44,6 +58,7 @@ export function App() {
   const railOpen = useStore((s) => s.railOpen);
   const attention = useAttention();
   const theme = useTheme();
+  useFont();
 
   useEffect(() => {
     socket.connect();

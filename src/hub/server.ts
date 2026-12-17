@@ -45,13 +45,16 @@ const TYPES: Record<string, string> = {
   '.webmanifest': 'application/manifest+json',
 };
 
+/** The UI inside clamux.mjs (build-server.mjs): path -> text, or base64 for what is not text. */
+export type WebFiles = Record<string, string | { b64: string }>;
+
 export interface ServerOptions {
   port: number;
   host: string;
   token: string;
   webDir: string | undefined;
-  /** the UI inside clamux.mjs (path -> text), used when there is no webDir */
-  webFiles?: Record<string, string>;
+  /** used when there is no webDir */
+  webFiles?: WebFiles;
   bundlePath: string | undefined;
   dev: boolean;
 }
@@ -320,7 +323,7 @@ function pipeFile(file: string, res: http.ServerResponse, headers: http.Outgoing
 }
 
 /** The UI from inside clamux.mjs. Only its own files can be named; anything else is the app's page. */
-function serveEmbedded(files: Record<string, string>, pathname: string, res: http.ServerResponse): void {
+function serveEmbedded(files: WebFiles, pathname: string, res: http.ServerResponse): void {
   const decoded = safeDecode(pathname);
   if (decoded === undefined || decoded.includes('\0')) {
     res.writeHead(400).end();
@@ -328,13 +331,14 @@ function serveEmbedded(files: Record<string, string>, pathname: string, res: htt
   }
   const name = decoded.replace(/^\/+/, '');
   const file = Object.hasOwn(files, name) ? name : 'index.html';
+  const body = files[file]!;
   res
     .writeHead(200, {
       'content-type': TYPES[path.extname(file).toLowerCase()] ?? 'application/octet-stream',
       'cache-control': file.startsWith('assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
       'x-content-type-options': 'nosniff',
     })
-    .end(files[file]);
+    .end(typeof body === 'string' ? body : Buffer.from(body.b64, 'base64'));
 }
 
 function serveStatic(webDir: string | undefined, pathname: string, res: http.ServerResponse, dev: boolean): void {

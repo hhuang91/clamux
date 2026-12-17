@@ -27,6 +27,7 @@ import type {
   UiState,
   WorktreeInfo,
 } from '../shared/types.js';
+import { cleanFontNames } from '../shared/fonts.js';
 import { issueNumbersFromBranch, issueNumbersFromFolder } from '../shared/issues.js';
 import { parsePlanLimits } from '../shared/planLimits.js';
 import { sshTarget } from '../shared/ssh.js';
@@ -915,6 +916,9 @@ export class Hub extends EventEmitter {
         const bool = (v: unknown, d: boolean) => (typeof v === 'boolean' ? v : d);
         const next: HubSettings = {
           theme: patch.theme === 'light' || patch.theme === 'dark' || patch.theme === 'system' ? patch.theme : cur.theme,
+          font: patch.font === 'default' || patch.font === 'comic' || patch.font === 'custom' ? patch.font : cur.font,
+          customFont: 'customFont' in patch ? cleanFontNames(patch.customFont) : cur.customFont,
+          customMono: 'customMono' in patch ? cleanFontNames(patch.customMono) : cur.customMono,
           groupBy: patch.groupBy === 'repo' || patch.groupBy === 'machine' ? patch.groupBy : cur.groupBy,
           notifyNeedsYou: bool(patch.notifyNeedsYou, cur.notifyNeedsYou),
           notifyDone: bool(patch.notifyDone, cur.notifyDone),

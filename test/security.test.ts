@@ -160,7 +160,7 @@ describe('the UI inside clamux.mjs', () => {
   it('serves its own files, the page for anything else, and nothing from disk', async () => {
     const p2 = port + 5;
     const h2 = new Hub({ dataDir: path.join(dir, 'data2'), machineId: 'm2', port: p2, host: '127.0.0.1', token: TOKEN, bundleAvailable: false });
-    const s2 = await startServer(h2, { port: p2, host: '127.0.0.1', token: TOKEN, webDir: undefined, webFiles: { 'index.html': '<title>inside</title>', 'assets/a.js': 'ok()' }, bundlePath: undefined, dev: false });
+    const s2 = await startServer(h2, { port: p2, host: '127.0.0.1', token: TOKEN, webDir: undefined, webFiles: { 'index.html': '<title>inside</title>', 'assets/a.js': 'ok()', 'assets/f.woff2': { b64: Buffer.from([0x77, 0x4f, 0x46, 0x32, 0xff]).toString('base64') } }, bundlePath: undefined, dev: false });
     const get = async (p: string, headers: Record<string, string> = {}) => {
       const r = await new Promise<{ status?: number; type?: string; body: string }>((resolve, reject) => {
         http.get({ host: '127.0.0.1', port: p2, path: p, headers: { host: `localhost:${p2}`, ...headers } }, (res) => {
@@ -174,6 +174,9 @@ describe('the UI inside clamux.mjs', () => {
     try {
       expect(await get('/')).toMatchObject({ status: 200, body: '<title>inside</title>' });
       expect(await get('/assets/a.js')).toMatchObject({ status: 200, body: 'ok()', type: 'text/javascript; charset=utf-8' });
+      const font = await fetch(`http://127.0.0.1:${p2}/assets/f.woff2`);
+      expect(font.headers.get('content-type')).toBe('font/woff2');
+      expect([...new Uint8Array(await font.arrayBuffer())]).toEqual([0x77, 0x4f, 0x46, 0x32, 0xff]); // byte for byte
       for (const p of ['/some/route', '/..%2fpackage.json', '/__proto__', '/constructor']) expect((await get(p)).body).toBe('<title>inside</title>');
       expect((await get('/', { host: `evil.example.com:${p2}` })).status).toBe(421);
     } finally {
