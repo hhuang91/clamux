@@ -65,7 +65,9 @@ function TitleEditor({ s }: { s: SessionView }) {
           value={value}
           placeholder={s.agentName ?? s.aiTitle ?? 'Label'}
           onChange={(e) => setValue(e.target.value)}
-          onBlur={save}
+          // leaving the field saves it, but not when the whole page lost focus: switching apps (to
+          // copy a name, say) kept a half-typed one, and Vieb takes focus back after every click
+          onBlur={() => document.hasFocus() && save()}
           onKeyDown={(e) => {
             if (e.key === 'Enter') save();
             if (e.key === 'Escape') {
