@@ -428,6 +428,16 @@ export function conversationItems(entries: Record<string, unknown>[]): { items: 
   const items: ConversationItem[] = [];
   const entryOf: number[] = [];
   const toolIndex = new Map<string, number>();
+  /** A user's text: a message clamux delivered (recorded as hook output), or a prompt. */
+  const prompt = (text: string, images: number, at: number | undefined) => {
+    const delivered = text.includes('[clamux] Message from') ? parseClamuxMessages(text) : [];
+    if (delivered.length) {
+      for (const d of delivered) items.push({ kind: 'clamux', from: d.from, text: clipRead(d.text, READ.message), at });
+      return;
+    }
+    const c = cleanPrompt(text || (images ? '[image]' : ''));
+    if (c) items.push({ kind: 'user', text: c.isCommand ? c.text : clipRead(text.replace(STRIP_BLOCKS, '').trim() || c.text, READ.prompt), at });
+  };
   for (let k = 0; k < entries.length; k++) {
     // items pushed while handling the previous entry belong to it
     while (entryOf.length < items.length) entryOf.push(k - 1);
@@ -448,14 +458,15 @@ export function conversationItems(entries: Record<string, unknown>[]): { items: 
       if (entry.isMeta === true || entry.isCompactSummary === true || entry.isVisibleInTranscriptOnly === true) continue;
       const { text, hasToolResult, images } = textOfContent(content);
       if (hasToolResult) continue;
-      // messages clamux delivered (recorded as hook output, not as a prompt)
-      const delivered = text.includes('[clamux] Message from') ? parseClamuxMessages(text) : [];
-      if (delivered.length) {
-        for (const d of delivered) items.push({ kind: 'clamux', from: d.from, text: clipRead(d.text, READ.message), at });
-        continue;
-      }
-      const c = cleanPrompt(text || (images ? '[image]' : ''));
-      if (c) items.push({ kind: 'user', text: c.isCommand ? c.text : clipRead(text.replace(STRIP_BLOCKS, '').trim() || c.text, READ.prompt), at });
+      prompt(text, images, at);
+    } else if (entry.type === 'attachment') {
+      // What arrives while Claude is working (a prompt typed then, a message clamux delivered then)
+      // is recorded as a queued command, not as a user entry, unless it also is one just after.
+      const a = entry.attachment as Record<string, unknown> | undefined;
+      if (a?.type !== 'queued_command' || typeof a.prompt !== 'string' || !a.prompt.trim()) continue;
+      const queued = a.prompt.trim();
+      const again = entries.slice(k + 1, k + 40).some((e) => e.type === 'user' && textOfContent((e.message as Record<string, unknown> | undefined)?.content).text.trim() === queued);
+      if (!again) prompt(a.prompt, 0, ts(a) ?? at);
     } else if (entry.type === 'assistant') {
       const msg = entry.message as Record<string, unknown> | undefined;
       const content = msg?.content;

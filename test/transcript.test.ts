@@ -173,6 +173,27 @@ describe('clamux messages and artifacts', () => {
     expect(feed(entries).promptCount).toBe(0);
   });
 
+  it('shows what arrived while Claude was working (recorded as a queued command), once', () => {
+    const queued = (prompt: string, min: number, kind: string) => ({ ...base, type: 'attachment', timestamp: at(min), attachment: { type: 'queued_command', prompt, commandMode: kind === 'human' ? 'prompt' : 'task-notification', origin: { kind }, timestamp: at(min) } });
+    const busy = { ...base, type: 'assistant', timestamp: at(1), message: { role: 'assistant', content: [{ type: 'text', text: 'Working on it.' }] } };
+    const entries = [
+      busy,
+      queued(delivered.replace('SessionStart:resume', 'UserPromptSubmit'), 2, 'task-notification'),
+      queued('also run the linter', 3, 'human'),
+      queued('<agent-message from="api-2b">hi</agent-message>', 4, 'peer'), // other sessions' messages stay hidden
+      queued('<task-notification><summary>Background command finished</summary></task-notification>', 5, 'task-notification'),
+      queued('typed twice', 6, 'human'),
+      { ...base, type: 'user', timestamp: at(7), message: { role: 'user', content: 'typed twice' } },
+      { ...base, type: 'attachment', timestamp: at(8), attachment: { type: 'queued_command', prompt: { odd: true } } },
+    ];
+    expect(toConversation(entries).map((i) => [i.kind, i.text, i.at])).toEqual([
+      ['assistant', 'Working on it.', Date.parse(at(1))],
+      ['clamux', 'The lab machine sessions do not show up.', Date.parse(at(2))],
+      ['user', 'also run the linter', Date.parse(at(3))],
+      ['user', 'typed twice', Date.parse(at(7))],
+    ]);
+  });
+
   it('collects shared files, written documents, published pages and plans', () => {
     const m = feed([
       {
